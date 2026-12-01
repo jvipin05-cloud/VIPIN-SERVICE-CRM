@@ -1,263 +1,1774 @@
 package com.vipin.servicecrm;
 
-import android.app.*;
-import android.os.Bundle;
-import android.content.*;
+import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
+import android.app.PendingIntent;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.view.*;
+import android.graphics.pdf.PdfDocument;
+import android.net.Uri;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.*;
-import org.json.*;
-import java.io.*;
-import java.text.*;
-import java.util.*;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.TreeSet;
 
 public class MainActivity extends Activity {
-    private static final String PREF="vipin_service_crm";
-    private static final String RECORDS="records";
-    private static final String PASSWORD="app_password";
-    private static final String[] FIELDS={
-        "DATE","BILL NUMBER","PRODUCT NAME","AMC","COLLECTION","CUSTOMER NAME",
-        "MOBILE NUMBER","ADDRESS","SPARE PARTS","AMOUNT","SPARE AMOUNT",
-        "WARRANTY AMOUNT","NET AMOUNT","PAYMENT MODE","REMARKS"
-    };
-    private static final String[] PAYMENTS={"CASH","UPI","PS UPI","RKS UPI"};
-    private final int NAVY=Color.rgb(24,35,74), BLUE=Color.rgb(40,92,190),
-        BG=Color.rgb(244,247,252), WHITE=Color.WHITE, INK=Color.rgb(35,43,62),
-        GREEN=Color.rgb(20,145,105), RED=Color.rgb(190,55,65);
-    private SharedPreferences prefs;
-    private JSONArray records=new JSONArray();
-    private LinearLayout root, body;
-    private EditText searchBox;
-    private String monthFilter="";
-    private int editing=-1;
 
-    @Override public void onCreate(Bundle b){
-        super.onCreate(b);
-        prefs=getSharedPreferences(PREF,MODE_PRIVATE);
-        load();
-        if(prefs.getString(PASSWORD,"").isEmpty()) showSetPassword();
-        else showLogin();
+    private static final String PREF = "vipin_service_crm";
+    private static final String RECORDS = "records";
+    private static final String PASSWORD = "password";
+    private static final String REMINDERS = "reminders";
+    private static final int REQ_PHOTO = 701, REQ_EXPORT = 702, REQ_PDF = 703, REQ_REPORT_PDF = 704;
+
+    private final String[] FIELDS = {
+        "DATE", "AMC BILL NUMBER", "COLLECTION BILL NUMBER", "PRODUCT NAME", "AMC", "COLLECTION",
+        "TOTAL AMOUNT", "SPARE PARTS", "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT",
+        "CUSTOMER NAME", "MOBILE NUMBER", "ADDRESS", "PAYMENT MODE", "REMARKS"
+    };
+    private final String[] PAYMENTS = {"CASH", "UPI", "PS UPI", "RKS UPI"};
+    private final String[] MONEY_FIELDS = {
+        "AMC", "COLLECTION", "TOTAL AMOUNT", "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT"
+    };
+
+    private final int navy = Color.rgb(8, 22, 55);
+    private final int pale = Color.rgb(239, 245, 255);
+    private final int ink = Color.rgb(28, 45, 75);
+    private final int gold = Color.rgb(48, 145, 245);
+
+    private LinearLayout root, recordsLayout;
+    private ScrollView pageScroll;
+    private EditText[] inputs = new EditText[16];
+    private LinearLayout[] fieldGroups = new LinearLayout[16];
+    private Spinner paymentSpinner, monthSpinner, yearSpinner;
+    private EditText searchBox;
+    private TextView statusText;
+    private JSONArray records = new JSONArray();
+    private JSONArray reminders = new JSONArray();
+    private int editing = -1, photoSlot = 0;
+    private String[] photoUris = new String[3];
+    private String pdfUri = "";
+    private String currentPage = "LOGIN";
+    private boolean entryFromRecords = false;
+    private String selectedReportMonth = "ALL MONTHS";
+    private String selectedReportYear = "ALL YEARS";
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(Color.WHITE);
+        getWindow().setNavigationBarColor(Color.WHITE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        }
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        loadRecords();
+        loadReminders();
+        reschedulePendingReminders();
+        showLogin();
     }
-    private void load(){
-        try { records=new JSONArray(prefs.getString(RECORDS,"[]")); }
-        catch(Exception e){ records=new JSONArray(); }
+
+    private int dp(float n) {
+        return (int) (n * getResources().getDisplayMetrics().density + .5f);
     }
-    private void save(){ prefs.edit().putString(RECORDS,records.toString()).apply(); }
-    private GradientDrawable shape(int color,int radius){
-        GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(radius); return d;
+
+    private GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        if (stroke != 0) d.setStroke(dp(1), stroke);
+        return d;
     }
-    private TextView text(String s,int size,int color,boolean bold){
-        TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color);
-        if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+
+    private GradientDrawable gradient(int start, int end, int radius) {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{start, end});
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private LinearLayout horizontal() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         return t;
     }
-    private LinearLayout vertical(){ LinearLayout l=new LinearLayout(this); l.setOrientation(1); return l; }
-    private LinearLayout horizontal(){ LinearLayout l=new LinearLayout(this); l.setOrientation(0); l.setGravity(Gravity.CENTER_VERTICAL); return l; }
-    private void base(String title){
-        root=vertical(); root.setBackgroundColor(BG);
-        TextView bar=text(title,21,WHITE,true); bar.setPadding(18,20,18,20); bar.setBackgroundColor(NAVY);
-        root.addView(bar,new LinearLayout.LayoutParams(-1,-2));
-        ScrollView sc=new ScrollView(this); body=vertical(); body.setPadding(14,14,14,24);
-        sc.addView(body); root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
-        setContentView(root);
+    private void addLogo(LinearLayout parent, int sizeDp) {
+        // Resolve dynamically so the app still compiles if the optional logo is absent.
+        int id = getResources().getIdentifier("vipin_service_crm_icon_512", "drawable", getPackageName());
+        if (id == 0) return;
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(id);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        p.bottomMargin = dp(10);
+        parent.addView(logo, p);
+        animateIn(logo);
     }
-    private Button button(String label,int color){
-        Button b=new Button(this); b.setText(label); b.setTextColor(WHITE); b.setAllCaps(false);
-        b.setTextSize(14); b.setBackground(shape(color,24)); return b;
+
+    private void animateIn(View view) {
+        if (view == null) return;
+        view.setAlpha(0f);
+        view.setTranslationY(dp(14));
+        view.setScaleX(.98f);
+        view.setScaleY(.98f);
+        view.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setDuration(350).start();
     }
-    private void showSetPassword(){
-        base("VIPIN SERVICE CRM");
-        body.addView(text("WELCOME",25,NAVY,true));
-        body.addView(text("पहली बार उपयोग: अपना ऐप पासवर्ड बनाएँ",15,INK,false));
-        EditText p=new EditText(this); p.setHint("नया पासवर्ड (कम से कम 4 अक्षर)"); p.setInputType(129); body.addView(p);
-        EditText c=new EditText(this); c.setHint("पासवर्ड दोबारा लिखें"); c.setInputType(129); body.addView(c);
-        Button b=button("SAVE PASSWORD",BLUE); body.addView(b);
-        b.setOnClickListener(v->{
-            String a=p.getText().toString(), z=c.getText().toString();
-            if(a.length()<4){msg("कम से कम 4 अक्षर का पासवर्ड रखें");return;}
-            if(!a.equals(z)){msg("दोनों पासवर्ड समान नहीं हैं");return;}
-            prefs.edit().putString(PASSWORD,a).apply(); showLogin();
+
+    private void animatePress(View view) {
+        view.animate().cancel();
+        view.setScaleX(.97f);
+        view.setScaleY(.97f);
+        view.animate().scaleX(1f).scaleY(1f).setDuration(160).start();
+    }
+
+    private void pageBase(String title) {
+        root = vertical();
+        root.setPadding(dp(16), dp(16), dp(16), dp(30));
+        root.setBackgroundColor(pale);
+
+        pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(false);
+        pageScroll.setClipToPadding(false);
+        pageScroll.setVerticalScrollBarEnabled(true);
+        pageScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        pageScroll.setFocusable(true);
+        pageScroll.setFocusableInTouchMode(true);
+        pageScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        // Extra scroll space lets the last inputs and SAVE button clear the keyboard.
+        pageScroll.setPadding(0, dp(4), 0, dp(180));
+        pageScroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        setContentView(pageScroll);
+
+        TextView header = text(title, 21, navy, true);
+        header.setGravity(Gravity.CENTER);
+        header.setPadding(dp(12), dp(15), dp(12), dp(15));
+        header.setBackground(shape(gold, 18, Color.rgb(225, 190, 112)));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
+        hp.topMargin = dp(8);
+        hp.bottomMargin = dp(16);
+        root.addView(header, hp);
+        animateIn(header);
+    }
+
+    private EditText edit(String hint) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setTextSize(15);
+        e.setHint(hint);
+        e.setTextColor(ink);
+        e.setHintTextColor(Color.GRAY);
+        e.setPadding(dp(12), dp(9), dp(12), dp(9));
+        e.setBackground(shape(Color.WHITE, 10, Color.rgb(213, 220, 231)));
+        e.setSelectAllOnFocus(false);
+        return e;
+    }
+
+    private void addButton(LinearLayout parent, String label, int color, Runnable action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(color == gold ? navy : Color.WHITE);
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setBackground(shape(color, 12, 0));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(48));
+        p.topMargin = dp(7);
+        p.bottomMargin = dp(4);
+        parent.addView(b, p);
+        animateIn(b);
+        b.setOnClickListener(v -> {
+            animatePress(b);
+            action.run();
         });
     }
-    private void showLogin(){
-        base("VIPIN SERVICE CRM");
-        body.addView(text("SECURE LOGIN",25,NAVY,true));
-        body.addView(text("अपना ऐप पासवर्ड डालें",15,INK,false));
-        EditText p=new EditText(this); p.setHint("PASSWORD"); p.setInputType(129); body.addView(p);
-        Button b=button("LOGIN",BLUE); body.addView(b);
-        b.setOnClickListener(v->{ if(p.getText().toString().equals(prefs.getString(PASSWORD,""))){showHome();}
-            else msg("गलत पासवर्ड"); });
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
-    private void showHome(){
-        base("VIPIN SERVICE CRM");
-        TextView sub=text("OFFLINE SERVICE RECORD MANAGER",12,BLUE,true); body.addView(sub);
-        LinearLayout actions=horizontal(); actions.setPadding(0,12,0,12);
-        Button add=button("+ ADD RECORD",GREEN), export=button("EXPORT CSV",BLUE);
-        actions.addView(add,new LinearLayout.LayoutParams(0,-2,1)); actions.addView(export,new LinearLayout.LayoutParams(0,-2,1));
-        body.addView(actions);
-        Button pass=button("CHANGE PASSWORD",NAVY); body.addView(pass);
-        pass.setOnClickListener(v->changePassword());
-        add.setOnClickListener(v->{editing=-1;showForm(null);});
-        export.setOnClickListener(v->exportCsv());
-        addTotals();
-        EditText q=new EditText(this); q.setSingleLine(true); q.setHint("SEARCH: NAME / MOBILE / BILL / PRODUCT");
-        q.setTextSize(14); body.addView(q); searchBox=q;
-        Button filter=button("FILTER MONTH / YEAR",BLUE); body.addView(filter);
-        filter.setOnClickListener(v->pickMonth());
-        Button clear=button("SHOW ALL RECORDS",NAVY); body.addView(clear);
-        clear.setOnClickListener(v->{monthFilter="";renderRecords(q.getText().toString());});
-        LinearLayout list=vertical(); body.addView(list);
-        q.addTextChangedListener(new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){ fillList(list,s.toString());}
-            public void afterTextChanged(android.text.Editable e){}
-        });
-        fillList(list,"");
-    }
-    private void addTotals(){
-        body.addView(text("LAST MONTH TOTAL",18,NAVY,true));
-        Calendar cal=Calendar.getInstance(); cal.add(Calendar.MONTH,-1);
-        String key=new SimpleDateFormat("yyyy-MM",Locale.US).format(cal.getTime());
-        String[] names={"AMOUNT","SPARE AMOUNT","WARRANTY AMOUNT","NET AMOUNT"};
-        for(String name:names){
-            double sum=0;
-            for(int i=0;i<records.length();i++){
-                JSONObject o=records.optJSONObject(i);
-                if(o!=null && o.optString("DATE","").startsWith(key)) sum+=number(o.optString(name,"0"));
+
+    // OFFLINE STORAGE
+    private void loadRecords() {
+        String raw = getSharedPreferences(PREF, MODE_PRIVATE).getString(RECORDS, "[]");
+        try {
+            records = new JSONArray(raw);
+        } catch (Exception e) {
+            records = new JSONArray();
+        }
+        // One-time compatible migration: preserve every old AMOUNT value.
+        boolean changed = false;
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject record = records.optJSONObject(i);
+            if (record == null) continue;
+            // Preserve legacy single BILL NUMBER without discarding it.
+            if (!record.has("AMC BILL NUMBER") && record.has("BILL NUMBER")) {
+                try { record.put("AMC BILL NUMBER", record.optString("BILL NUMBER")); changed = true; }
+                catch (Exception ignored) { }
             }
-            TextView t=text(name+"   ₹ "+money(sum),15,INK,true);
-            t.setPadding(14,11,14,11); t.setBackground(shape(WHITE,14));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2); lp.setMargins(0,5,0,5); body.addView(t,lp);
-        }
-    }
-    private void pickMonth(){
-        Calendar c=Calendar.getInstance();
-        new DatePickerDialog(this,(view,y,m,d)->{
-            monthFilter=String.format(Locale.US,"%04d-%02d",y,m+1);
-            if(searchBox!=null)renderRecords(searchBox.getText().toString());
-            msg("FILTER: "+monthFilter);
-        },c.get(Calendar.YEAR),c.get(Calendar.MONTH),1).show();
-    }
-    private void renderRecords(String q){
-        if(body==null)return;
-        // Home is rebuilt so totals and filtered records stay consistent.
-        showHome();
-        if(searchBox!=null) searchBox.setText(q);
-    }
-    private void fillList(LinearLayout list,String query){
-        list.removeAllViews();
-        int shown=0;
-        for(int i=records.length()-1;i>=0;i--){
-            JSONObject o=records.optJSONObject(i); if(o==null)continue;
-            String date=o.optString("DATE","");
-            if(!monthFilter.isEmpty()&&!date.startsWith(monthFilter))continue;
-            String hay=(o.optString("CUSTOMER NAME")+" "+o.optString("MOBILE NUMBER")+" "+
-                o.optString("BILL NUMBER")+" "+o.optString("PRODUCT NAME")).toLowerCase(Locale.ROOT);
-            if(!hay.contains(query.toLowerCase(Locale.ROOT)))continue;
-            shown++;
-            LinearLayout card=vertical(); card.setPadding(13,12,13,12); card.setBackground(shape(WHITE,16));
-            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2); cp.setMargins(0,7,0,7); list.addView(card,cp);
-            card.addView(text(o.optString("CUSTOMER NAME","CUSTOMER"),17,NAVY,true));
-            card.addView(text("DATE: "+date+"   BILL: "+o.optString("BILL NUMBER"),13,BLUE,true));
-            card.addView(text("MOBILE: "+o.optString("MOBILE NUMBER"),13,INK,false));
-            card.addView(text("NET AMOUNT: ₹ "+o.optString("NET AMOUNT","0"),14,GREEN,true));
-            LinearLayout row=horizontal();
-            Button edit=button("EDIT",BLUE), del=button("DELETE",RED);
-            row.addView(edit,new LinearLayout.LayoutParams(0,-2,1)); row.addView(del,new LinearLayout.LayoutParams(0,-2,1)); card.addView(row);
-            final int index=i;
-            edit.setOnClickListener(v->{editing=index;showForm(records.optJSONObject(index));});
-            del.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("यह रिकॉर्ड DELETE करें?")
-                .setNegativeButton("CANCEL",null).setPositiveButton("DELETE",(a,b)->{
-                    JSONArray n=new JSONArray(); for(int k=0;k<records.length();k++)if(k!=index)n.put(records.opt(k));
-                    records=n;save();showHome();
-                }).show());
-        }
-        if(shown==0)list.addView(text("कोई रिकॉर्ड नहीं मिला",15,INK,false));
-    }
-    private EditText field(String hint,String value){
-        EditText e=new EditText(this); e.setSingleLine(false); e.setTextSize(15); e.setHint(hint);
-        if(value!=null)e.setText(value); return e;
-    }
-    private void showForm(JSONObject old){
-        base(editing<0?"ADD NEW RECORD":"EDIT RECORD");
-        HashMap<String,EditText> inputs=new HashMap<>();
-        for(String f:FIELDS){
-            body.addView(text(f,13,NAVY,true));
-            if(f.equals("PAYMENT MODE")){
-                Spinner sp=new Spinner(this); ArrayAdapter<String> ad=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,PAYMENTS);
-                sp.setAdapter(ad); String val=old==null?"CASH":old.optString(f,"CASH");
-                for(int j=0;j<PAYMENTS.length;j++)if(PAYMENTS[j].equals(val))sp.setSelection(j);
-                body.addView(sp); // Store selected value in a hidden tag.
-                EditText holder=field("",sp.getSelectedItem().toString()); holder.setVisibility(View.GONE);
-                sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-                    public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){holder.setText(PAYMENTS[pos]);}
-                    public void onNothingSelected(android.widget.AdapterView<?> p){}
-                }); inputs.put(f,holder);
-            }else{
-                EditText e=field("ENTER "+f,old==null?"":old.optString(f,""));
-                if(f.equals("DATE")){
-                    e.setFocusable(false); e.setOnClickListener(v->{
-                        Calendar c=Calendar.getInstance();
-                        try{c.setTime(new SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(e.getText().toString()));}catch(Exception ignored){}
-                        new DatePickerDialog(this,(dp,y,m,d)->e.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,d)),
-                            c.get(Calendar.YEAR),c.get(Calendar.MONTH),c.get(Calendar.DAY_OF_MONTH)).show();
-                    });
-                    if(e.getText().length()==0)e.setText(new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date()));
-                }
-                if(Arrays.asList("AMC","COLLECTION","AMOUNT","SPARE AMOUNT","WARRANTY AMOUNT","NET AMOUNT").contains(f))
-                    e.setInputType(8194);
-                body.addView(e); inputs.put(f,e);
+            if (!record.has("TOTAL AMOUNT") && record.has("AMOUNT")) {
+                try { record.put("TOTAL AMOUNT", record.opt("AMOUNT")); changed = true; }
+                catch (Exception ignored) { }
+            }
+            if (record.has("AMOUNT")) {
+                record.remove("AMOUNT");
+                changed = true;
             }
         }
-        Button saveBtn=button("SAVE RECORD",GREEN); body.addView(saveBtn);
-        Button cancel=button("CANCEL",NAVY); body.addView(cancel);
-        cancel.setOnClickListener(v->showHome());
-        saveBtn.setOnClickListener(v->{
-            JSONObject obj=new JSONObject();
-            try{
-                for(String f:FIELDS)obj.put(f,inputs.get(f).getText().toString().trim());
-                if(obj.optString("CUSTOMER NAME").isEmpty()){msg("CUSTOMER NAME जरूरी है");return;}
-                if(editing<0)records.put(obj);else records.put(editing,obj);
-                save(); hideKeyboard(); showHome(); msg("RECORD SAVED");
-            }catch(Exception ex){msg("SAVE नहीं हुआ: "+ex.getMessage());}
-        });
+        if (changed) persist();
     }
-    private void changePassword(){
-        LinearLayout box=vertical(); EditText old=field("OLD PASSWORD",""), n=field("NEW PASSWORD","");
-        old.setInputType(129); n.setInputType(129); box.addView(old);box.addView(n);
+
+    private void persist() {
+        getSharedPreferences(PREF, MODE_PRIVATE).edit().putString(RECORDS, records.toString()).apply();
+    }
+
+    // REMINDER STORAGE - reminders remain saved until the user deletes them.
+    private void loadReminders() {
+        String raw = getSharedPreferences(PREF, MODE_PRIVATE).getString(REMINDERS, "[]");
+        try { reminders = new JSONArray(raw); }
+        catch (Exception e) { reminders = new JSONArray(); }
+    }
+
+    private void saveReminders() {
+        getSharedPreferences(PREF, MODE_PRIVATE).edit()
+                .putString(REMINDERS, reminders.toString()).apply();
+    }
+
+    private int findReminderIndex(String id) {
+        for (int i = 0; i < reminders.length(); i++) {
+            JSONObject item = reminders.optJSONObject(i);
+            if (item != null && id.equals(item.optString("ID"))) return i;
+        }
+        return -1;
+    }
+
+    private int reminderRequestCode(long id) {
+        return (int) (id & 0x7fffffff);
+    }
+
+    private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
+        long id = item.optLong("ID", 0L);
+        Intent alarmIntent = new Intent(this, ReminderReceiver.class);
+        alarmIntent.putExtra("reminder_id", id);
+        alarmIntent.putExtra("type", item.optString("TYPE"));
+        alarmIntent.putExtra("customer", item.optString("CUSTOMER"));
+        alarmIntent.putExtra("mobile", item.optString("MOBILE"));
+        alarmIntent.putExtra("details", item.optString("DETAILS"));
+        return PendingIntent.getBroadcast(this, reminderRequestCode(id), alarmIntent,
+                flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void scheduleSavedReminder(JSONObject item) {
+        if (item == null || item.optBoolean("DONE", false) || item.optBoolean("FIRED", false)) return;
+        long when = item.optLong("TIME", 0L);
+        if (when <= System.currentTimeMillis()) return;
+        AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (alarm == null) return;
+        PendingIntent pending = reminderPendingIntent(item, PendingIntent.FLAG_UPDATE_CURRENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
+        } else {
+            alarm.set(AlarmManager.RTC_WAKEUP, when, pending);
+        }
+    }
+
+    private void reschedulePendingReminders() {
+        if (reminders == null) return;
+        for (int i = 0; i < reminders.length(); i++) {
+            scheduleSavedReminder(reminders.optJSONObject(i));
+        }
+    }
+
+    private void cancelReminderAlarm(JSONObject item) {
+        if (item == null) return;
+        long id = item.optLong("ID", 0L);
+        Intent alarmIntent = new Intent(this, ReminderReceiver.class);
+        PendingIntent pending = PendingIntent.getBroadcast(this, reminderRequestCode(id), alarmIntent,
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pending != null) {
+            AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (alarm != null) alarm.cancel(pending);
+            pending.cancel();
+        }
+    }
+
+    private String getPassword() {
+        return getSharedPreferences(PREF, MODE_PRIVATE).getString(PASSWORD, "1234");
+    }
+
+    // LOGIN
+    private void showLogin() {
+        currentPage = "LOGIN";
+        pageBase("VIPIN SERVICE CRM");
+        addLogo(root, 145);
+        TextView welcome = text("OFFLINE SERVICE RECORD MANAGER", 14, navy, true);
+        welcome.setGravity(Gravity.CENTER);
+        root.addView(welcome);
+        TextView label = text("ENTER PASSWORD", 13, ink, true);
+        label.setPadding(0, dp(18), 0, dp(4));
+        root.addView(label);
+        EditText pass = edit("PASSWORD");
+        pass.setInputType(129);
+        root.addView(pass);
+        addButton(root, "LOGIN", navy, () -> {
+            if (pass.getText().toString().equals(getPassword())) showHome();
+            else toast("गलत पासवर्ड");
+        });
+        addButton(root, "CHANGE PASSWORD", gold, this::changePassword);
+        TextView note = text("पहली बार का पासवर्ड: 1234", 12, Color.GRAY, false);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(0, dp(10), 0, 0);
+        root.addView(note);
+    }
+
+    private void changePassword() {
+        LinearLayout box = vertical();
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+        EditText oldP = edit("CURRENT PASSWORD");
+        EditText newP = edit("NEW PASSWORD");
+        EditText confirm = edit("CONFIRM NEW PASSWORD");
+        oldP.setInputType(129);
+        newP.setInputType(129);
+        confirm.setInputType(129);
+        box.addView(oldP);
+        box.addView(newP);
+        box.addView(confirm);
         new AlertDialog.Builder(this).setTitle("CHANGE PASSWORD").setView(box)
-            .setNegativeButton("CANCEL",null).setPositiveButton("SAVE",(d,w)->{
-                if(!old.getText().toString().equals(prefs.getString(PASSWORD,""))){msg("OLD PASSWORD गलत");return;}
-                if(n.getText().length()<4){msg("नया पासवर्ड कम से कम 4 अक्षर रखें");return;}
-                prefs.edit().putString(PASSWORD,n.getText().toString()).apply();msg("PASSWORD बदल गया");
-            }).show();
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("SAVE", (d, w) -> {
+                    if (!oldP.getText().toString().equals(getPassword())) {
+                        toast("Current password गलत है");
+                    } else if (newP.length() < 4 || !newP.getText().toString()
+                            .equals(confirm.getText().toString())) {
+                        toast("नया पासवर्ड जाँचें (कम से कम 4 अक्षर)");
+                    } else {
+                        getSharedPreferences(PREF, MODE_PRIVATE).edit()
+                                .putString(PASSWORD, newP.getText().toString()).apply();
+                        toast("पासवर्ड बदल गया");
+                    }
+                }).show();
     }
-    private void exportCsv(){
-        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("text/csv"); i.putExtra(Intent.EXTRA_TITLE,"VIPIN_SERVICE_CRM.csv");
-        startActivityForResult(i,701);
+// HOME
+    private void homeButton(String label, String icon, int c1, int c2, Runnable action) {
+        LinearLayout button = horizontal();
+        button.setPadding(dp(15), dp(11), dp(15), dp(11));
+        button.setBackground(gradient(c1, c2, 18));
+        TextView symbol = text(icon, 25, c1, true);
+        symbol.setGravity(Gravity.CENTER);
+        symbol.setBackground(shape(Color.WHITE, 50, 0));
+        button.addView(symbol, new LinearLayout.LayoutParams(dp(50), dp(50)));
+        TextView title = text(label, 15, Color.WHITE, true);
+        title.setPadding(dp(14), 0, 0, 0);
+        button.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        button.addView(text("›", 30, Color.WHITE, true));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(76));
+        p.topMargin = dp(7);
+        p.bottomMargin = dp(7);
+        root.addView(button, p);
+        animateIn(button);
+        button.setOnClickListener(v -> {
+            animatePress(button);
+            action.run();
+        });
     }
-    @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);
-        if(request==701&&result==RESULT_OK&&data!=null){
-            try(OutputStream os=getContentResolver().openOutputStream(data.getData());
-                OutputStreamWriter w=new OutputStreamWriter(os,"UTF-8")){
-                for(int j=0;j<FIELDS.length;j++){if(j>0)w.write(",");w.write(csv(FIELDS[j]));}w.write("\n");
-                for(int r=0;r<records.length();r++){
-                    JSONObject o=records.optJSONObject(r);
-                    for(int j=0;j<FIELDS.length;j++){if(j>0)w.write(",");w.write(csv(o==null?"":o.optString(FIELDS[j],"")));}
-                    w.write("\n");
-                }
-                w.flush();msg("CSV EXPORT सफल");
-            }catch(Exception e){msg("EXPORT ERROR: "+e.getMessage());}
+
+    private TextView roundHeaderIcon(String symbol, int size) {
+        TextView v = text(symbol, size, navy, true);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(shape(Color.WHITE, 40, Color.rgb(215, 230, 245)));
+        return v;
+    }
+
+    private void dashboardTile(LinearLayout row, String label, String symbol, Runnable action) {
+        LinearLayout tile = vertical();
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(dp(5), dp(10), dp(5), dp(9));
+        tile.setBackground(gradient(Color.rgb(10, 43, 83), Color.rgb(5, 25, 58), 17));
+        TextView icon = text(symbol, 29, Color.rgb(45, 198, 245), true);
+        icon.setGravity(Gravity.CENTER);
+        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(42)));
+        TextView title = text(label, 12, Color.WHITE, true);
+        title.setGravity(Gravity.CENTER);
+        title.setMaxLines(2);
+        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(36)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(94), 1);
+        p.setMargins(dp(3), dp(4), dp(3), dp(4));
+        row.addView(tile, p);
+        tile.setOnClickListener(v -> { animatePress(tile); action.run(); });
+    }
+
+    private void dashboardMetric(LinearLayout row, String label, double value) {
+        LinearLayout card = vertical();
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(shape(Color.rgb(231, 241, 255), 12, Color.rgb(195, 216, 241)));
+        card.setPadding(dp(4), dp(7), dp(4), dp(7));
+        TextView title = text(label, 10, navy, true);
+        title.setGravity(Gravity.CENTER);
+        title.setMinHeight(dp(28));
+        TextView amount = text(money(value), 16, navy, true);
+        amount.setGravity(Gravity.CENTER);
+        card.addView(title);
+        card.addView(amount);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(78), 1);
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
+        row.addView(card, p);
+    }
+
+    private void showHome() {
+        currentPage = "HOME";
+        editing = -1;
+        entryFromRecords = false;
+        getWindow().setStatusBarColor(Color.WHITE);
+        getWindow().setNavigationBarColor(Color.WHITE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        }
+
+        root = vertical();
+        root.setPadding(dp(13), dp(15), dp(13), dp(18));
+        root.setBackgroundColor(Color.rgb(249, 251, 255));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.addView(root);
+        setContentView(scroll);
+        pageScroll = scroll;
+
+        LinearLayout banner = horizontal();
+        banner.setPadding(dp(10), dp(10), dp(10), dp(10));
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setBackground(gradient(Color.rgb(24, 61, 105), Color.rgb(5, 24, 58), 20));
+        TextView menu = roundHeaderIcon("☰", 22);
+        banner.addView(menu, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        menu.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("VIPIN SERVICE CRM")
+                .setItems(new String[]{"NEW ENTRY", "PENDING CALL", "SEARCH RECORDS", "MONTHLY REPORT", "REMINDER CALL"},
+                        (d, which) -> {
+                            if (which == 0) showEntry();
+                            else if (which == 1) showReminderList();
+                            else if (which == 2) showRecords();
+                            else if (which == 3) showReports();
+                            else showReminderForm();
+                        }).show());
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(90, 160, 205));
+        LinearLayout.LayoutParams dpv = new LinearLayout.LayoutParams(dp(1), dp(43));
+        dpv.setMargins(dp(10), 0, dp(10), 0);
+        banner.addView(divider, dpv);
+        LinearLayout brand = vertical();
+        brand.addView(text("VIPIN", 18, Color.WHITE, true));
+        brand.addView(text("SERVICE CRM", 16, Color.rgb(45, 198, 245), true));
+        brand.addView(text("OFFLINE MANAGEMENT SERVICE CENTER", 8, Color.WHITE, true));
+        banner.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView edit = roundHeaderIcon("✎", 22);
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(dp(42), dp(42));
+        ep.setMargins(dp(4), 0, dp(4), 0);
+        banner.addView(edit, ep);
+        edit.setOnClickListener(v -> changePassword());
+        TextView more = roundHeaderIcon("⋮", 24);
+        banner.addView(more, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        more.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("MORE")
+                .setItems(new String[]{"CHANGE PASSWORD", "LOGOUT"},
+                        (d, which) -> { if (which == 0) changePassword(); else showLogin(); }).show());
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.bottomMargin = dp(16);
+        root.addView(banner, bp);
+
+        String[][] labels = {{"NEW ENTRY", "PENDING CALL", "SEARCH"},
+                {"REMINDER CALL", "EXPORT EXCEL", "DOWNLOAD PDF"},
+                {"MONTHLY REPORT", "CHANGE PASSWORD", "LOGOUT"}};
+        String[][] icons = {{"＋", "☎", "⌕"}, {"♧", "▦", "⇩"}, {"▣", "▤", "⇥"}};
+        Runnable[][] actions = {{this::showEntry, this::showReminderList, this::showRecords},
+                {this::showReminderForm, this::exportCSV, this::exportMonthlyPDF},
+                {this::showReports, this::changePassword, this::showLogin}};
+        for (int r = 0; r < 3; r++) {
+            LinearLayout line = horizontal();
+            for (int c = 0; c < 3; c++) dashboardTile(line, labels[r][c], icons[r][c], actions[r][c]);
+            root.addView(line);
+        }
+
+        View rule = new View(this);
+        rule.setBackgroundColor(Color.rgb(70, 195, 225));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(1));
+        rp.setMargins(0, dp(12), 0, dp(12));
+        root.addView(rule, rp);
+        TextView current = text("CURRENT REPORT", 20, Color.rgb(42, 165, 220), true);
+        current.setGravity(Gravity.CENTER);
+        current.setPadding(0, dp(4), 0, dp(8));
+        root.addView(current);
+
+        double[] totals = calculateTotals("ALL", "ALL");
+        String[] metricLabels = {"AMC AMOUNT", "COLLECTION AMOUNT", "TOTAL AMOUNT",
+                "SPARE AMOUNT", "NET AMOUNT", "WARRANTY AMOUNT"};
+        for (int r = 0; r < 2; r++) {
+            LinearLayout line = horizontal();
+            for (int c = 0; c < 3; c++) {
+                int i = r * 3 + c;
+                dashboardMetric(line, metricLabels[i], totals[i]);
+            }
+            root.addView(line);
+        }
+
+        LinearLayout netTotal = horizontal();
+        netTotal.setGravity(Gravity.CENTER_VERTICAL);
+        netTotal.setPadding(dp(12), dp(10), dp(12), dp(10));
+        netTotal.setBackground(gradient(Color.rgb(8, 44, 105), Color.rgb(5, 28, 72), 14));
+        TextView netTitle = text("NET TOTAL AMOUNT", 17, Color.rgb(255, 211, 45), true);
+        netTitle.setGravity(Gravity.CENTER_VERTICAL);
+        netTotal.addView(netTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView netValue = text(money(totals[5] + totals[4]), 19, navy, true);
+        netValue.setGravity(Gravity.CENTER);
+        netValue.setPadding(dp(10), dp(7), dp(10), dp(7));
+        netValue.setBackground(shape(Color.rgb(255, 231, 145), 9, Color.rgb(255, 211, 45)));
+        netTotal.addView(netValue);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2);
+        np.setMargins(0, dp(12), 0, dp(10));
+        root.addView(netTotal, np);
+
+        LinearLayout account = horizontal();
+        account.setGravity(Gravity.CENTER);
+        account.setPadding(dp(12), dp(13), dp(12), dp(13));
+        account.setBackground(gradient(Color.rgb(15, 67, 135), Color.rgb(5, 32, 83), 15));
+        TextView accountTitle = text("▦   MONTH / YEAR WISE ACCOUNT     »", 15, Color.WHITE, true);
+        accountTitle.setGravity(Gravity.CENTER);
+        account.addView(accountTitle, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2);
+        ap.topMargin = dp(3);
+        root.addView(account, ap);
+        account.setOnClickListener(v -> showRecords());
+    }
+
+    // DATE AND AMOUNT HELPERS
+    private String normalizeDate(String value) {
+        if (value == null) return "";
+        String s = value.trim();
+        String y = "", m = "", d = "";
+        if (s.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            String[] p = s.split("-");
+            y = p[0]; m = p[1]; d = p[2];
+        } else if (s.matches("\\d{2}-\\d{2}-\\d{4}")) {
+            String[] p = s.split("-");
+            d = p[0]; m = p[1]; y = p[2];
+        } else if (s.matches("\\d{2}/\\d{2}/\\d{4}")) {
+            String[] p = s.split("/");
+            d = p[0]; m = p[1]; y = p[2];
+        } else {
+            return "";
+        }
+        try {
+            int yi = Integer.parseInt(y), mi = Integer.parseInt(m), di = Integer.parseInt(d);
+            Calendar c = Calendar.getInstance();
+            c.setLenient(false);
+            c.clear();
+            c.set(yi, mi - 1, di);
+            c.getTime();
+            return String.format(Locale.US, "%04d-%02d-%02d", yi, mi, di);
+        } catch (Exception e) {
+            return "";
         }
     }
-    private String csv(String s){return "\""+(s==null?"":s.replace("\"","\"\""))+"\"";}
-    private double number(String s){try{return Double.parseDouble(s.replace(",","").trim());}catch(Exception e){return 0;}}
-    private String money(double n){return String.format(Locale.US,"%.2f",n);}
-    private void hideKeyboard(){try{((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);}catch(Exception ignored){}}
-    private void msg(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+
+    private String displayDate(String value) {
+        String iso = normalizeDate(value);
+        if (iso.isEmpty()) return value == null ? "" : value;
+        String[] p = iso.split("-");
+        return p[2] + "-" + p[1] + "-" + p[0];
+    }
+
+    private String readMoneyField(JSONObject record, String field) {
+        if (record == null) return "0";
+        if ("TOTAL AMOUNT".equals(field)) return record.optString("TOTAL AMOUNT", record.optString("AMOUNT", "0"));
+        return record.optString(field, "0");
+    }
+
+    private double number(String s) {
+        try {
+            if (s == null) return 0;
+            String cleaned = s.replace(",", "").replace("₹", "")
+                    .replace("Rs.", "").replace("RS.", "").trim();
+            if (cleaned.isEmpty()) return 0;
+            return Double.parseDouble(cleaned);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private String money(double value) {
+        return String.format(Locale.US, "₹ %.2f", value);
+    }
+
+    private double[] calculateTotals(String month, String year) {
+        double[] totals = new double[MONEY_FIELDS.length];
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject r = records.optJSONObject(i);
+            if (r == null) continue;
+            String date = normalizeDate(r.optString("DATE"));
+            if (date.isEmpty()) continue;
+            if (month != null && !"ALL".equals(month) && !date.substring(5, 7).equals(month)) continue;
+            if (year != null && !"ALL".equals(year) && !date.startsWith(year + "-")) continue;
+            for (int j = 0; j < MONEY_FIELDS.length; j++)
+                totals[j] += number(readMoneyField(r, MONEY_FIELDS[j]));
+        }
+        return totals;
+    }
+
+    private void addTotalGrid(LinearLayout parent, double[] totals) {
+        int[] c1 = {Color.rgb(0,125,255), Color.rgb(0,170,145), Color.rgb(105,35,230),
+                Color.rgb(255,105,0), Color.rgb(210,65,100), Color.rgb(35,105,160)};
+        int[] c2 = {Color.rgb(0,180,255), Color.rgb(0,195,160), Color.rgb(150,55,255),
+                Color.rgb(255,175,0), Color.rgb(245,100,130), Color.rgb(70,155,210)};
+        for (int row = 0; row < 3; row++) {
+            LinearLayout line = horizontal();
+            for (int col = 0; col < 2; col++) {
+                int i = row * 2 + col;
+                LinearLayout card = vertical();
+                card.setGravity(Gravity.CENTER);
+                card.setPadding(dp(5), dp(9), dp(5), dp(9));
+                card.setBackground(gradient(c1[i], c2[i], 14));
+                TextView name = text(MONEY_FIELDS[i], 10, Color.WHITE, true);
+                name.setGravity(Gravity.CENTER);
+                TextView value = text(money(totals[i]), 15, Color.WHITE, true);
+                value.setGravity(Gravity.CENTER);
+                card.addView(name);
+                card.addView(value);
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(82), 1);
+                cp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                line.addView(card, cp);
+            }
+            parent.addView(line);
+        }
+      // OFFLINE CUSTOMER REMINDERS
+    private void showReminderForm() {
+        currentPage = "REMINDERS";
+        pageBase("CUSTOMER REMINDERS");
+        root.addView(text("REMINDER TYPE", 13, navy, true));
+        Spinner typeSpinner = new Spinner(this);
+        String[] types = {"AMC RENEWAL REMINDER", "PAYMENT / COLLECTION REMINDER", "CUSTOMER SERVICE REMINDER"};
+        typeSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
+        root.addView(typeSpinner);
+
+        root.addView(text("CUSTOMER NAME", 13, navy, true));
+        EditText customer = edit("ENTER CUSTOMER NAME");
+        customer.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
+        root.addView(customer);
+
+        root.addView(text("MOBILE NUMBER", 13, navy, true));
+        EditText mobile = edit("ENTER MOBILE NUMBER");
+        mobile.setInputType(3);
+        root.addView(mobile);
+
+        root.addView(text("REMINDER DETAILS", 13, navy, true));
+        EditText details = edit("E.G. AMC DUE / PAYMENT DUE / SERVICE VISIT");
+        details.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
+        details.setSingleLine(false);
+        details.setMinLines(2);
+        root.addView(details);
+
+        final Calendar selected = Calendar.getInstance();
+        TextView dateLabel = text("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", selected.get(Calendar.DAY_OF_MONTH), selected.get(Calendar.MONTH)+1, selected.get(Calendar.YEAR)), 15, ink, true);
+        TextView timeLabel = text("TIME: " + String.format(Locale.US, "%02d:%02d", selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE)), 15, ink, true);
+        addButton(root, "CHOOSE REMINDER DATE", navy, () -> new DatePickerDialog(this, (v, y, m, d) -> {
+            selected.set(Calendar.YEAR, y); selected.set(Calendar.MONTH, m); selected.set(Calendar.DAY_OF_MONTH, d);
+            dateLabel.setText("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", d, m+1, y));
+        }, selected.get(Calendar.YEAR), selected.get(Calendar.MONTH), selected.get(Calendar.DAY_OF_MONTH)).show());
+        root.addView(dateLabel);
+        addButton(root, "CHOOSE REMINDER TIME", navy, () -> new TimePickerDialog(this, (v, h, m) -> {
+            selected.set(Calendar.HOUR_OF_DAY, h); selected.set(Calendar.MINUTE, m); selected.set(Calendar.SECOND, 0); selected.set(Calendar.MILLISECOND, 0);
+            timeLabel.setText("TIME: " + String.format(Locale.US, "%02d:%02d", h, m));
+        }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show());
+        root.addView(timeLabel);
+
+        addButton(root, "SAVE & SET REMINDER", Color.rgb(0,130,95), () -> {
+            String name = customer.getText().toString().trim().toUpperCase(Locale.ROOT);
+            String phone = mobile.getText().toString().trim();
+            String note = details.getText().toString().trim().toUpperCase(Locale.ROOT);
+            if (name.isEmpty()) { customer.setError("CUSTOMER NAME REQUIRED"); customer.requestFocus(); return; }
+            if (selected.getTimeInMillis() <= System.currentTimeMillis()) { toast("FUTURE DATE AND TIME SELECT करें"); return; }
+            String type = types[typeSpinner.getSelectedItemPosition()];
+            scheduleCustomerReminder(type, name, phone, note, selected.getTimeInMillis());
+        });
+        addButton(root, "VIEW SAVED REMINDERS (" + reminders.length() + ")", Color.rgb(0,105,150), this::showReminderList);
+        addButton(root, "BACK TO HOME", gold, this::showHome);
+    }
+
+    private void scheduleCustomerReminder(String type, String customer, String mobile, String details, long when) {
+        try {
+            AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (alarm == null) { toast("ALARM SERVICE उपलब्ध नहीं है"); return; }
+
+            long id = System.currentTimeMillis();
+            while (findReminderIndex(String.valueOf(id)) >= 0) id++;
+
+            JSONObject item = new JSONObject();
+            item.put("ID", id);
+            item.put("TYPE", type);
+            item.put("CUSTOMER", customer);
+            item.put("MOBILE", mobile);
+            item.put("DETAILS", details);
+            item.put("TIME", when);
+            item.put("DONE", false);
+            item.put("FIRED", false);
+
+            reminders.put(item);
+            saveReminders();
+            scheduleSavedReminder(item);
+
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8101);
+            }
+            toast("REMINDER SAVED & SET SUCCESSFULLY");
+            showReminderList();
+        } catch (Exception e) {
+            Toast.makeText(this, "REMINDER ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showReminderList() {
+        loadReminders();
+        currentPage = "REMINDER_LIST";
+        pageBase("SAVED CUSTOMER REMINDERS");
+
+        if (reminders.length() == 0) {
+            root.addView(text("NO REMINDERS SAVED", 15, ink, true));
+        } else {
+            for (int i = reminders.length() - 1; i >= 0; i--) {
+                JSONObject item = reminders.optJSONObject(i);
+                if (item == null) continue;
+                final String id = item.optString("ID");
+                final boolean done = item.optBoolean("DONE", false);
+                final boolean fired = item.optBoolean("FIRED", false);
+
+                LinearLayout card = vertical();
+                card.setPadding(dp(12), dp(12), dp(12), dp(12));
+                card.setBackground(shape(Color.WHITE, 14, Color.rgb(210,220,235)));
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+                cp.bottomMargin = dp(10);
+                root.addView(card, cp);
+
+                card.addView(text(item.optString("TYPE"), 16, navy, true));
+                card.addView(text("CUSTOMER: " + item.optString("CUSTOMER"), 14, ink, true));
+                card.addView(text("MOBILE: " + item.optString("MOBILE"), 13, ink, false));
+                card.addView(text("DETAILS: " + item.optString("DETAILS"), 13, ink, false));
+                String dateTime = new java.text.SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.getDefault())
+                        .format(new java.util.Date(item.optLong("TIME", 0L)));
+                card.addView(text("DATE & TIME: " + dateTime, 13, ink, false));
+
+                String status = done ? "COMPLETED" : (fired ? "NOTIFICATION SENT" :
+                        (item.optLong("TIME", 0L) < System.currentTimeMillis() ? "OVERDUE" : "PENDING"));
+                card.addView(text("STATUS: " + status, 13,
+                        done ? Color.rgb(0,130,75) : gold, true));
+
+                if (!done) {
+                    addButton(card, "MARK COMPLETE", Color.rgb(0,130,85), () -> completeReminder(id));
+                }
+                addButton(card, "DELETE REMINDER", Color.rgb(170,45,55), () -> confirmDeleteReminder(id));
+            }
+        }
+
+        addButton(root, "＋ NEW REMINDER", Color.rgb(0,105,150), this::showReminderForm);
+        addButton(root, "BACK TO HOME", gold, this::showHome);
+    }
+
+    private void completeReminder(String id) {
+        int index = findReminderIndex(id);
+        if (index < 0) return;
+        JSONObject item = reminders.optJSONObject(index);
+        if (item == null) return;
+        try {
+            item.put("DONE", true);
+            cancelReminderAlarm(item);
+            saveReminders();
+            toast("REMINDER MARKED COMPLETE");
+            showReminderList();
+        } catch (Exception e) {
+            toast("ERROR: " + e.getMessage());
+        }
+    }
+
+    private void confirmDeleteReminder(String id) {
+        new AlertDialog.Builder(this)
+                .setTitle("DELETE REMINDER?")
+                .setMessage("क्या आप यह Reminder हमेशा के लिए हटाना चाहते हैं?")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("DELETE", (dialog, which) -> {
+                    int index = findReminderIndex(id);
+                    if (index < 0) return;
+                    JSONObject item = reminders.optJSONObject(index);
+                    cancelReminderAlarm(item);
+                    JSONArray updated = new JSONArray();
+                    for (int i = 0; i < reminders.length(); i++) {
+                        if (i != index) updated.put(reminders.opt(i));
+                    }
+                    reminders = updated;
+                    saveReminders();
+                    showReminderList();
+                }).show();
+    }
+
+    // ADD / EDIT RECORD
+    private void showEntry() {
+        currentPage = "ENTRY";
+        if (editing < 0) {
+            photoUris = new String[3];
+            pdfUri = "";
+        }
+        inputs = new EditText[16];
+        fieldGroups = new LinearLayout[16];
+        pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : "NEW SERVICE RECORD");
+
+        for (int i = 0; i < FIELDS.length; i++) {
+            LinearLayout group = vertical();
+            fieldGroups[i] = group;
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
+            gp.topMargin = dp(6);
+            root.addView(group, gp);
+            String fieldLabel = FIELDS[i];
+            if (i == 1) fieldLabel = "BILL NUMBER – (AMC)";
+            else if (i == 2) fieldLabel = "BILL NUMBER – (COLLECTION)";
+            group.addView(text(fieldLabel, 12, navy, true));
+
+            if (i == 14) {
+                paymentSpinner = new Spinner(this);
+                ArrayAdapter<String> a = new ArrayAdapter<>(this,
+                        android.R.layout.simple_spinner_dropdown_item, PAYMENTS);
+                paymentSpinner.setAdapter(a);
+                group.addView(paymentSpinner);
+            } else {
+                EditText e = edit(FIELDS[i]);
+                inputs[i] = e;
+                if (i == 0) {
+                    e.setFocusable(false);
+                    e.setHint("SELECT DATE");
+                    e.setOnClickListener(v -> pickDate(e));
+                } else {
+                    e.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
+                    if (i == 4 || i == 5 || i == 6 || i == 8 || i == 9 || i == 10)
+                        e.setInputType(8194);
+                    if (i == 12) e.setInputType(3);
+                    if (i == 7 || i == 13 || i == 15) {
+                        e.setSingleLine(false);
+                        e.setMinLines(1);
+                        e.setMaxLines(3);
+                        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                    }
+                    e.setImeOptions(i == 15 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT);
+                }
+                group.addView(e);
+                animateIn(e);
+                if (i != 0) setupKeyboard(e, i);
+            }
+        }
+
+        if (editing >= 0) fillEditRecord();
+
+        addButton(root, "ATTACH PHOTO (UP TO 3)", Color.rgb(86,105,145), this::choosePhoto);
+        addButton(root, "ATTACH PDF", Color.rgb(105,75,175), this::choosePDF);
+        statusText = text(attachmentStatus(), 12, Color.GRAY, false);
+        statusText.setPadding(0, dp(5), 0, dp(5));
+        root.addView(statusText);
+        addButton(root, "SAVE RECORD", Color.rgb(42,133,102), this::saveRecord);
+        addButton(root, "CANCEL / BACK", gold, this::goBack);
+    }
+
+    private void setupKeyboard(EditText field, int index) {
+        field.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) scrollToInput(field);
+        });
+        field.setOnClickListener(v -> scrollToInput(field));
+        field.setOnEditorActionListener((v, action, event) -> {
+            boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    && event.getAction() == KeyEvent.ACTION_DOWN;
+            if (action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_DONE || enter) {
+                int next = index + 1;
+                while (next < FIELDS.length && (next == 0 || next == 14)) next++;
+                if (next < FIELDS.length && inputs[next] != null) {
+                    EditText nextField = inputs[next];
+                    nextField.requestFocus();
+                    nextField.postDelayed(() -> {
+                        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.showSoftInput(nextField, InputMethodManager.SHOW_IMPLICIT);
+                        scrollToInput(nextField);
+                    }, 150);
+                } else {
+                    InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(field.getWindowToken(), 0);
+                    field.clearFocus();
+                }
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void scrollToInput(EditText field) {
+        if (pageScroll == null || field == null) return;
+
+        // Move the whole active field group above the keyboard.
+        int index = findInputIndex(field);
+        final View target = index >= 0 && fieldGroups != null && fieldGroups[index] != null
+                ? fieldGroups[index] : field;
+
+        Runnable reveal = () -> {
+            if (pageScroll == null || target.getWindowToken() == null) return;
+            try {
+                Rect visible = new Rect();
+                getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
+
+                int[] location = new int[2];
+                target.getLocationOnScreen(location);
+                int targetTop = location[1];
+                int targetBottom = targetTop + target.getHeight();
+
+                // Keep a safe gap above the keyboard, including Samsung IME.
+                int safeTop = visible.top + dp(12);
+                int safeBottom = visible.bottom - dp(115);
+                int delta = 0;
+
+                if (targetBottom > safeBottom) {
+                    delta = targetBottom - safeBottom;
+                } else if (targetTop < safeTop) {
+                    delta = targetTop - safeTop;
+                }
+
+                if (delta != 0) pageScroll.smoothScrollBy(0, delta);
+                field.requestRectangleOnScreen(
+                        new Rect(0, 0, field.getWidth(), field.getHeight()), true);
+            } catch (Exception ignored) { }
+        };
+
+        // Recheck after focus and after the keyboard has resized the window.
+        pageScroll.post(reveal);
+        pageScroll.postDelayed(reveal, 180);
+        pageScroll.postDelayed(reveal, 420);
+        pageScroll.postDelayed(reveal, 750);
+    }
+
+    private int findInputIndex(EditText field) {
+        if (inputs == null) return -1;
+        for (int i = 0; i < inputs.length; i++) if (inputs[i] == field) return i;
+        return -1;
+    }
+
+    private void pickDate(EditText target) {
+        Calendar c = Calendar.getInstance();
+        String existing = normalizeDate(target.getText().toString());
+        if (!existing.isEmpty()) {
+            String[] p = existing.split("-");
+            c.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]));
+        }
+        new DatePickerDialog(this, (view, year, month, day) ->
+                target.setText(String.format(Locale.US, "%02d-%02d-%04d", day, month + 1, year)),
+                c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show();
+    }
+
+    private void fillEditRecord() {
+        JSONObject r = records.optJSONObject(editing);
+        if (r == null) return;
+        for (int i = 0; i < FIELDS.length; i++) {
+            if (i == 14) {
+                String value = r.optString(FIELDS[i], "CASH");
+                for (int j = 0; j < PAYMENTS.length; j++)
+                    if (PAYMENTS[j].equals(value)) paymentSpinner.setSelection(j);
+            } else if (inputs[i] != null) {
+                String value = i == 6 ? readMoneyField(r, "TOTAL AMOUNT") : r.optString(FIELDS[i]);
+                inputs[i].setText(i == 0 ? displayDate(value) : value);
+            }
+        }
+        for (int i = 0; i < 3; i++) photoUris[i] = r.optString("PHOTO" + (i + 1), "");
+        pdfUri = r.optString("PDF", "");
+    }
+
+    // PHOTO / PDF ATTACHMENTS
+    private void choosePhoto() {
+        int slot = -1;
+        for (int i = 0; i < 3; i++) {
+            if (photoUris[i] == null || photoUris[i].isEmpty()) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            new AlertDialog.Builder(this).setTitle("SELECT PHOTO SLOT")
+                    .setItems(new String[]{"PHOTO 1", "PHOTO 2", "PHOTO 3"},
+                            (d, which) -> openPhoto(which)).show();
+        } else openPhoto(slot);
+    }
+
+    private void openPhoto(int slot) {
+        photoSlot = slot;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("image/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQ_PHOTO);
+    }
+
+    private void choosePDF() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("application/pdf");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQ_PDF);
+    }
+
+    private String attachmentStatus() {
+        int count = 0;
+        for (String s : photoUris) if (s != null && !s.isEmpty()) count++;
+        return "PHOTOS: " + count + " / 3     PDF: "
+                + ((pdfUri == null || pdfUri.isEmpty()) ? "NOT ATTACHED" : "ATTACHED");
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
+            writeCSV(uri);
+            return;
+        }
+        if (requestCode == REQ_REPORT_PDF) {
+            writeMonthlyPDF(uri);
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) { }
+        if (requestCode == REQ_PHOTO) photoUris[photoSlot] = uri.toString();
+        else if (requestCode == REQ_PDF) pdfUri = uri.toString();
+        if (statusText != null) statusText.setText(attachmentStatus());
+    }
+
+    private boolean validateAmounts() {
+        int[] indexes = {4, 5, 6, 8, 9, 10};
+        for (int i : indexes) {
+            String value = inputs[i].getText().toString().trim();
+            if (!value.isEmpty()) {
+                String cleaned = value.replace(",", "").replace("₹", "")
+                        .replace("Rs.", "").replace("RS.", "").trim();
+                try {
+                    Double.parseDouble(cleaned);
+                } catch (Exception e) {
+                    inputs[i].setError("केवल सही नंबर लिखें");
+                    inputs[i].requestFocus();
+                    scrollToInput(inputs[i]);
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+  private void saveRecord() {
+        if (inputs[0] == null || normalizeDate(inputs[0].getText().toString()).isEmpty()) {
+            toast("DATE सही तरीके से चुनें");
+            if (inputs[0] != null) inputs[0].performClick();
+            return;
+        }
+        if (!validateAmounts()) return;
+
+        JSONObject r = new JSONObject();
+        try {
+            for (int i = 0; i < FIELDS.length; i++) {
+                if (i == 14) {
+                    Object selected = paymentSpinner.getSelectedItem();
+                    r.put(FIELDS[i], selected == null ? "CASH" : selected.toString().toUpperCase(Locale.ROOT));
+                } else {
+                    String value = inputs[i].getText().toString().trim();
+                    if (i == 0) value = normalizeDate(value);
+                    else value = value.toUpperCase(Locale.ROOT);
+                    r.put(FIELDS[i], value);
+                }
+            }
+            for (int i = 0; i < 3; i++) r.put("PHOTO" + (i + 1), photoUris[i] == null ? "" : photoUris[i]);
+            r.put("PDF", pdfUri == null ? "" : pdfUri);
+
+            if (editing >= 0 && editing < records.length()) records.put(editing, r);
+            else records.put(r);
+            persist();
+            editing = -1;
+            entryFromRecords = false;
+            hideKeyboard();
+            toast("RECORD SAVED SUCCESSFULLY");
+            showHome();
+        } catch (Exception e) {
+            Toast.makeText(this, "Save error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && getCurrentFocus() != null)
+                imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
+        } catch (Exception ignored) { }
+    }
+
+    // RECORD FILTERS
+    private ArrayList<String> getYears() {
+        TreeSet<String> found = new TreeSet<>(Collections.reverseOrder());
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject r = records.optJSONObject(i);
+            if (r == null) continue;
+            String d = normalizeDate(r.optString("DATE"));
+            if (!d.isEmpty()) found.add(d.substring(0, 4));
+        }
+        int now = Calendar.getInstance().get(Calendar.YEAR);
+        found.add(String.valueOf(now));
+        found.add(String.valueOf(now - 1));
+        ArrayList<String> list = new ArrayList<>();
+        list.add("ALL YEARS");
+        list.addAll(found);
+        return list;
+    }
+
+    private void setupMonthYearFilters(LinearLayout parent) {
+        LinearLayout filters = horizontal();
+        monthSpinner = new Spinner(this);
+        yearSpinner = new Spinner(this);
+        String[] months = {"ALL MONTHS", "01", "02", "03", "04", "05", "06",
+                "07", "08", "09", "10", "11", "12"};
+        monthSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, months));
+        yearSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, getYears()));
+        filters.addView(monthSpinner, new LinearLayout.LayoutParams(0, dp(48), 1));
+        filters.addView(yearSpinner, new LinearLayout.LayoutParams(0, dp(48), 1));
+        parent.addView(filters);
+    }
+
+    private boolean matchesDate(String value, String month, String year) {
+        String d = normalizeDate(value);
+        if (d.isEmpty()) return false;
+        if (!"ALL MONTHS".equals(month) && !d.substring(5, 7).equals(month)) return false;
+        if (!"ALL YEARS".equals(year) && !d.startsWith(year + "-")) return false;
+        return true;
+    }
+
+    private void showRecords() {
+        currentPage = "RECORDS";
+        pageBase("SERVICE RECORDS");
+        searchBox = edit("SEARCH: NAME / MOBILE / BILL / PRODUCT");
+        root.addView(searchBox);
+        setupMonthYearFilters(root);
+        recordsLayout = vertical();
+        root.addView(recordsLayout);
+
+        searchBox.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { renderRecords(); }
+            public void afterTextChanged(Editable e) { }
+        });
+        monthSpinner.setOnItemSelectedListener(new SimpleSelect(this::renderRecords));
+        yearSpinner.setOnItemSelectedListener(new SimpleSelect(this::renderRecords));
+        addButton(root, "BACK TO HOME", gold, this::showHome);
+        renderRecords();
+    }
+
+    private class SimpleSelect implements AdapterView.OnItemSelectedListener {
+        private final Runnable action;
+        SimpleSelect(Runnable r) { action = r; }
+        public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { action.run(); }
+        public void onNothingSelected(AdapterView<?> p) { }
+    }
+
+    private void renderRecords() {
+        if (recordsLayout == null) return;
+        recordsLayout.removeAllViews();
+        String q = searchBox == null ? "" : searchBox.getText().toString().toLowerCase(Locale.ROOT).trim();
+        String month = monthSpinner == null ? "ALL MONTHS" : monthSpinner.getSelectedItem().toString();
+        String year = yearSpinner == null ? "ALL YEARS" : yearSpinner.getSelectedItem().toString();
+        double[] totals = new double[MONEY_FIELDS.length];
+        int shown = 0;
+
+        for (int i = records.length() - 1; i >= 0; i--) {
+            JSONObject r = records.optJSONObject(i);
+            if (r == null || !matchesDate(r.optString("DATE"), month, year)) continue;
+            StringBuilder all = new StringBuilder();
+            for (String field : FIELDS) all.append(r.optString(field)).append(' ');
+            if (!all.toString().toLowerCase(Locale.ROOT).contains(q)) continue;
+
+            shown++;
+            for (int j = 0; j < MONEY_FIELDS.length; j++)
+                totals[j] += number(readMoneyField(r, MONEY_FIELDS[j]));
+
+            final int index = i;
+            LinearLayout card = vertical();
+            card.setPadding(dp(12), dp(11), dp(12), dp(11));
+            card.setBackground(shape(Color.WHITE, 14, Color.rgb(218,224,233)));
+            TextView title = text(r.optString("CUSTOMER NAME") + " | "
+                    + displayDate(r.optString("DATE")), 15, navy, true);
+            card.addView(title);
+            for (String field : FIELDS) {
+                if ("DATE".equals(field) || "CUSTOMER NAME".equals(field)) continue;
+                String displayField = field;
+                if ("AMC BILL NUMBER".equals(field)) displayField = "BILL NUMBER – (AMC)";
+                else if ("COLLECTION BILL NUMBER".equals(field)) displayField = "BILL NUMBER – (COLLECTION)";
+                TextView line = text(displayField + ": " + r.optString(field), 12, ink, true);
+                line.setPadding(0, dp(2), 0, dp(2));
+                card.addView(line);
+            }
+
+            LinearLayout row1 = horizontal();
+            Button copy = smallButton("COPY TEXT");
+            Button edit = smallButton("EDIT");
+            Button del = smallButton("DELETE");
+            row1.addView(copy, new LinearLayout.LayoutParams(0, dp(42), 1));
+            row1.addView(edit, new LinearLayout.LayoutParams(0, dp(42), 1));
+            row1.addView(del, new LinearLayout.LayoutParams(0, dp(42), 1));
+            card.addView(row1);
+
+            LinearLayout row2 = horizontal();
+            Button photos = smallButton("VIEW PHOTOS");
+            Button pdf = smallButton("OPEN PDF");
+            row2.addView(photos, new LinearLayout.LayoutParams(0, dp(42), 1));
+            row2.addView(pdf, new LinearLayout.LayoutParams(0, dp(42), 1));
+            card.addView(row2);
+
+            copy.setOnClickListener(v -> copyRecord(r));
+            edit.setOnClickListener(v -> {
+                editing = index;
+                entryFromRecords = true;
+                showEntry();
+            });
+            del.setOnClickListener(v -> confirmDelete(index));
+            photos.setOnClickListener(v -> showPhotos(r));
+            pdf.setOnClickListener(v -> openSavedPDF(r));
+
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+            cp.topMargin = dp(9);
+            recordsLayout.addView(card, cp);
+        }
+
+        TextView count = text("MATCHING RECORDS: " + shown, 14, navy, true);
+        count.setPadding(0, dp(10), 0, dp(5));
+        recordsLayout.addView(count);
+        TextView totalTitle = text("FILTERED TOTALS", 18, navy, true);
+        totalTitle.setPadding(0, dp(8), 0, dp(4));
+        recordsLayout.addView(totalTitle);
+        addTotalsText(recordsLayout, totals);
+        if (shown == 0) recordsLayout.addView(text("कोई रिकॉर्ड नहीं मिला", 14, Color.GRAY, false));
+    }
+
+    private void addTotalsText(LinearLayout parent, double[] totals) {
+        for (int i = 0; i < MONEY_FIELDS.length; i++) {
+            TextView t = text(MONEY_FIELDS[i] + " : " + money(totals[i]), 14, ink, true);
+            t.setPadding(dp(10), dp(6), dp(10), dp(6));
+            t.setBackground(shape(Color.WHITE, 8, Color.rgb(220,225,235)));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+            p.topMargin = dp(3);
+            parent.addView(t, p);
+        }
+        TextView netTotal = text("NET TOTAL AMOUNT : " + money(totals[5] + totals[4]), 15, navy, true);
+        netTotal.setPadding(dp(10), dp(9), dp(10), dp(9));
+        netTotal.setBackground(shape(Color.rgb(255, 238, 170), 8, Color.rgb(235, 190, 55)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(6);
+        parent.addView(netTotal, p);
+    }
+
+    private void copyRecord(JSONObject r) {
+        StringBuilder b = new StringBuilder("VIPIN SERVICE CRM\n----------------------\n");
+        for (String field : FIELDS) b.append(field).append(": ").append(r.optString(field)).append("\n");
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("SERVICE RECORD", b.toString()));
+            toast("पूरा रिकॉर्ड COPY हो गया");
+        }
+    }
+
+    private Button smallButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(10);
+        b.setAllCaps(false);
+        b.setPadding(0, 0, 0, 0);
+        b.setBackground(shape(gold, 9, 0));
+        b.setTextColor(navy);
+        return b;
+    }
+
+    private void confirmDelete(int index) {
+        new AlertDialog.Builder(this).setMessage("यह रिकॉर्ड DELETE करें?")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("DELETE", (d, w) -> {
+                    JSONArray next = new JSONArray();
+                    for (int k = 0; k < records.length(); k++)
+                        if (k != index) next.put(records.opt(k));
+                    records = next;
+                    persist();
+                    renderRecords();
+                    toast("RECORD DELETED");
+                }).show();
+            }   
+}
+// REPORTS
+    private void showReports() {
+        currentPage = "REPORTS";
+        pageBase("MONTHLY / YEARLY REPORTS");
+        root.addView(text("MONTH AND YEAR SELECT करें", 13, navy, true));
+        setupMonthYearFilters(root);
+        LinearLayout reportArea = vertical();
+        root.addView(reportArea);
+
+        Runnable update = () -> {
+            if (monthSpinner.getSelectedItem() == null || yearSpinner.getSelectedItem() == null) return;
+            reportArea.removeAllViews();
+            String m = monthSpinner.getSelectedItem().toString();
+            String y = yearSpinner.getSelectedItem().toString();
+            selectedReportMonth = m;
+            selectedReportYear = y;
+            String month = "ALL MONTHS".equals(m) ? "ALL" : m;
+            String year = "ALL YEARS".equals(y) ? "ALL" : y;
+            addTotalsText(reportArea, calculateTotals(month, year));
+            String period = y + " / " + m;
+            TextView selected = text("REPORT PERIOD: " + period, 14, navy, true);
+            selected.setPadding(0, dp(12), 0, dp(8));
+            reportArea.addView(selected, 0);
+            int count = 0;
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject r = records.optJSONObject(i);
+                if (r != null && matchesDate(r.optString("DATE"), m, y)) count++;
+            }
+            TextView recordsCount = text("TOTAL RECORDS: " + count, 15, navy, true);
+            recordsCount.setPadding(0, dp(12), 0, dp(8));
+            reportArea.addView(recordsCount);
+        };
+        monthSpinner.setOnItemSelectedListener(new SimpleSelect(update));
+        yearSpinner.setOnItemSelectedListener(new SimpleSelect(update));
+        addButton(root, "DOWNLOAD MONTHLY / YEARLY REPORT PDF",
+                Color.rgb(190, 35, 75), this::exportMonthlyPDF);
+        addButton(root, "BACK TO HOME", gold, this::showHome);
+        update.run();
+    }
+
+    // PHOTO PREVIEW
+    private void showPhotos(JSONObject r) {
+        LinearLayout content = vertical();
+        content.setPadding(dp(12), dp(8), dp(12), dp(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        int count = 0;
+        for (int i = 1; i <= 3; i++) {
+            String value = r.optString("PHOTO" + i);
+            if (value.isEmpty()) continue;
+            count++;
+            content.addView(text("PHOTO " + i, 14, navy, true));
+            ImageView image = new ImageView(this);
+            image.setImageURI(Uri.parse(value));
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setBackground(shape(pale, 10, Color.LTGRAY));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, dp(220));
+            ip.bottomMargin = dp(8);
+            content.addView(image, ip);
+            image.setOnClickListener(v -> showLargePhoto(value));
+        }
+        if (count == 0) content.addView(text("इस रिकॉर्ड में फोटो नहीं है।", 14, Color.GRAY, false));
+        new AlertDialog.Builder(this).setTitle("ATTACHED PHOTOS").setView(scroll)
+                .setPositiveButton("CLOSE", null).show();
+    }
+
+    private void showLargePhoto(String value) {
+        try {
+            ImageView image = new ImageView(this);
+            image.setImageURI(Uri.parse(value));
+            image.setAdjustViewBounds(true);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setBackgroundColor(Color.BLACK);
+            new AlertDialog.Builder(this).setTitle("PHOTO PREVIEW").setView(image)
+                    .setPositiveButton("CLOSE", null).show();
+        } catch (Exception e) {
+            toast("PHOTO OPEN नहीं हो सकी");
+        }
+    }
+
+    private void openSavedPDF(JSONObject r) {
+        String value = r.optString("PDF", "");
+        if (value.isEmpty()) {
+            toast("इस रिकॉर्ड में PDF नहीं है");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(Uri.parse(value), "application/pdf");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+        } catch (Exception e) {
+            toast("PDF देखने के लिए PDF Viewer इंस्टॉल करें");
+        }
+    }
+
+    // OFFLINE PDF EXPORT
+    private void exportMonthlyPDF() {
+        if (monthSpinner != null && monthSpinner.getSelectedItem() != null)
+            selectedReportMonth = monthSpinner.getSelectedItem().toString();
+        if (yearSpinner != null && yearSpinner.getSelectedItem() != null)
+            selectedReportYear = yearSpinner.getSelectedItem().toString();
+
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/pdf");
+        intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_REPORT_"
+                + selectedReportYear.replace(" ", "_") + "_"
+                + selectedReportMonth.replace(" ", "_") + ".pdf");
+        startActivityForResult(intent, REQ_REPORT_PDF);
+    }
+
+    private ArrayList<String> wrapPdfText(Paint paint, String value, float maxWidth) {
+        ArrayList<String> lines = new ArrayList<>();
+        String textValue = value == null ? "" : value.replace('\n', ' ').trim();
+        if (textValue.isEmpty()) { lines.add(""); return lines; }
+        StringBuilder line = new StringBuilder();
+        String[] words = textValue.split("\\s+");
+        for (String word : words) {
+            if (paint.measureText(word) > maxWidth) {
+                if (line.length() > 0) { lines.add(line.toString()); line.setLength(0); }
+                StringBuilder part = new StringBuilder();
+                for (int i = 0; i < word.length(); i++) {
+                    char ch = word.charAt(i);
+                    if (part.length() > 0 && paint.measureText(part.toString() + ch) > maxWidth) {
+                        lines.add(part.toString());
+                        part.setLength(0);
+                    }
+                    part.append(ch);
+                }
+                if (part.length() > 0) line.append(part);
+            } else {
+                String candidate = line.length() == 0 ? word : line + " " + word;
+                if (line.length() > 0 && paint.measureText(candidate) > maxWidth) {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                    line.append(word);
+                } else {
+                    if (line.length() > 0) line.append(' ');
+                    line.append(word);
+                }
+            }
+        }
+        if (line.length() > 0) lines.add(line.toString());
+        if (lines.isEmpty()) lines.add("");
+        return lines;
+    }
+
+    private void drawPdfCell(Canvas canvas, Paint paint, float x, float y, float width,
+                             float height, String label, String value, int fill) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(fill);
+        canvas.drawRect(x, y, x + width, y + height, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(0.55f);
+        paint.setColor(Color.rgb(170, 185, 205));
+        canvas.drawRect(x, y, x + width, y + height, paint);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(45, 65, 95));
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(6.2f);
+        canvas.drawText(label, x + 4, y + 8, paint);
+        paint.setColor(Color.BLACK);
+        paint.setTypeface(Typeface.DEFAULT);
+        paint.setTextSize(7.4f);
+        ArrayList<String> lines = wrapPdfText(paint, value, width - 8);
+        float baseline = y + 17;
+        for (String line : lines) {
+            canvas.drawText(line, x + 4, baseline, paint);
+            baseline += 8.2f;
+        }
+    }
+
+    private void writeMonthlyPDF(Uri uri) {
+        PdfDocument document = new PdfDocument();
+        OutputStream output = null;
+        final int pageWidth = 842, pageHeight = 595;
+        final float left = 18f, right = 18f, bottom = 27f;
+        final float cellWidth = (pageWidth - left - right) / 4f;
+        final int navyPdf = Color.rgb(8, 35, 78);
+        final int paleBlue = Color.rgb(235, 244, 255);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final PdfDocument.Page[] page = {null};
+        final int[] pageNo = {0};
+        final float[] y = {0};
+
+        Runnable finishPage = () -> {
+            if (page[0] == null) return;
+            Canvas canvas = page[0].getCanvas();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(8f);
+            paint.setColor(navyPdf);
+            canvas.drawText("Page " + pageNo[0], pageWidth - right - 42, pageHeight - 10, paint);
+            document.finishPage(page[0]);
+            page[0] = null;
+        };
+
+        Runnable startPage = () -> {
+            PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageWidth, pageHeight, ++pageNo[0]).create();
+            page[0] = document.startPage(info);
+            Canvas canvas = page[0].getCanvas();
+            canvas.drawColor(Color.WHITE);
+            if (pageNo[0] == 1) {
+                paint.setColor(navyPdf);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextSize(11f);
+                canvas.drawText("VIPIN SERVICE CRM", left, 18, paint);
+                paint.setTypeface(Typeface.DEFAULT);
+                paint.setTextSize(7f);
+                canvas.drawText("OFFLINE MANAGEMENT SERVICE CENTER", left, 29, paint);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextSize(9f);
+                canvas.drawText("MONTHLY / YEARLY REPORT", 330, 19, paint);
+                paint.setTypeface(Typeface.DEFAULT);
+                paint.setTextSize(8f);
+                canvas.drawText("PERIOD: " + selectedReportMonth + " / " + selectedReportYear, 620, 19, paint);
+                paint.setColor(Color.rgb(90, 135, 185));
+                paint.setStrokeWidth(0.7f);
+                canvas.drawLine(left, 36, pageWidth - right, 36, paint);
+                y[0] = 43;
+            } else {
+                // Continuation pages intentionally contain no repeated header or logo.
+                y[0] = 22;
+            }
+        };
+
+        try {
+            String monthArg = "ALL MONTHS".equals(selectedReportMonth) ? "ALL" : selectedReportMonth;
+            String yearArg = "ALL YEARS".equals(selectedReportYear) ? "ALL" : selectedReportYear;
+            double[] totals = calculateTotals(monthArg, yearArg);
+            ArrayList<JSONObject> selected = new ArrayList<>();
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject r = records.optJSONObject(i);
+                if (r != null && matchesDate(r.optString("DATE"), selectedReportMonth, selectedReportYear)) selected.add(r);
+            }
+            startPage.run();
+            String[] labels = {"S.NO", "DATE", "AMC BILL NUMBER", "COLLECTION BILL NUMBER", "PRODUCT NAME",
+                    "AMC", "COLLECTION", "TOTAL AMOUNT", "SPARE PARTS", "SPARE AMOUNT", "WARRANTY AMOUNT",
+                    "NET AMOUNT", "CUSTOMER NAME", "MOBILE NUMBER", "ADDRESS", "PAYMENT MODE", "REMARKS"};
+
+            for (int recordIndex = 0; recordIndex < selected.size(); recordIndex++) {
+                JSONObject r = selected.get(recordIndex);
+                String[] values = {String.valueOf(recordIndex + 1), displayDate(r.optString("DATE")),
+                        r.optString("AMC BILL NUMBER"), r.optString("COLLECTION BILL NUMBER"), r.optString("PRODUCT NAME"),
+                        money(number(readMoneyField(r, "AMC"))), money(number(readMoneyField(r, "COLLECTION"))),
+                        money(number(readMoneyField(r, "TOTAL AMOUNT"))), r.optString("SPARE PARTS"),
+                        money(number(readMoneyField(r, "SPARE AMOUNT"))), money(number(readMoneyField(r, "WARRANTY AMOUNT"))),
+                        money(number(readMoneyField(r, "NET AMOUNT"))), r.optString("CUSTOMER NAME"),
+                        r.optString("MOBILE NUMBER"), r.optString("ADDRESS"), r.optString("PAYMENT MODE"), r.optString("REMARKS")};
+
+                // Every saved field is printed in labeled cells. Long names, addresses and remarks wrap;
+                // the PDF never shortens text with ellipses.
+                for (int row = 0; row < 5; row++) {
+                    int maxLines = 1;
+                    paint.setTextSize(7.4f);
+                    for (int col = 0; col < 4; col++) {
+                        int index = row * 4 + col;
+                        if (index < values.length)
+                            maxLines = Math.max(maxLines, wrapPdfText(paint, values[index], cellWidth - 8).size());
+                    }
+                    float rowHeight = Math.max(23f, 17f + maxLines * 8.2f);
+                    if (y[0] + rowHeight > pageHeight - bottom) {
+                        finishPage.run();
+                        startPage.run();
+                    }
+                    Canvas canvas = page[0].getCanvas();
+                    for (int col = 0; col < 4; col++) {
+                        int index = row * 4 + col;
+                        String label = index < labels.length ? labels[index] : "";
+                        String value = index < values.length ? values[index] : "";
+                        drawPdfCell(canvas, paint, left + col * cellWidth, y[0], cellWidth,
+                                rowHeight, label, value, (recordIndex % 2 == 0) ? paleBlue : Color.WHITE);
+                    }
+                    y[0] += rowHeight;
+                }
+                paint.setColor(Color.rgb(100, 130, 165));
+                paint.setStrokeWidth(0.8f);
+                page[0].getCanvas().drawLine(left, y[0] + 2, pageWidth - right, y[0] + 2, paint);
+                y[0] += 5;
+            }
+
+            if (y[0] + 128 > pageHeight - bottom) {
+                finishPage.run();
+                startPage.run();
+            }
+            Canvas summaryCanvas = page[0].getCanvas();
+            paint.setColor(navyPdf);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(10f);
+            summaryCanvas.drawText("MONTHLY / YEARLY TOTAL SUMMARY", left, y[0] + 11, paint);
+            paint.setTextSize(8f);
+            paint.setTypeface(Typeface.DEFAULT);
+            summaryCanvas.drawText("TOTAL RECORDS: " + selected.size(), pageWidth - right - 105, y[0] + 11, paint);
+            y[0] += 18;
+
+            String[] summaryLabels = {"AMC AMOUNT", "COLLECTION AMOUNT", "TOTAL AMOUNT", "SPARE AMOUNT", "NET AMOUNT", "WARRANTY AMOUNT"};
+            for (int i = 0; i < 6; i++) {
+                int row = i / 3, col = i % 3;
+                float w = (pageWidth - left - right) / 3f;
+                float x = left + col * w;
+                float top = y[0] + row * 34;
+                paint.setColor(paleBlue);
+                summaryCanvas.drawRoundRect(x + 2, top, x + w - 3, top + 29, 4, 4, paint);
+                paint.setColor(navyPdf);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextSize(7f);
+                summaryCanvas.drawText(summaryLabels[i], x + 8, top + 11, paint);
+                paint.setTextSize(9f);
+                summaryCanvas.drawText(money(totals[i]), x + 8, top + 23, paint);
+            }
+            y[0] += 72;
+            paint.setColor(Color.rgb(255, 235, 145));
+            summaryCanvas.drawRoundRect(left, y[0], pageWidth - right, y[0] + 30, 5, 5, paint);
+            paint.setColor(navyPdf);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(11f);
+            summaryCanvas.drawText("NET TOTAL AMOUNT : " + money(totals[5] + totals[4]), left + 12, y[0] + 20, paint);
+
+            finishPage.run();
+            output = getContentResolver().openOutputStream(uri);
+            if (output == null) throw new IOException("PDF FILE OPEN ERROR");
+            document.writeTo(output);
+            output.flush();
+            toast("LANDSCAPE PDF SAVED SUCCESSFULLY");
+        } catch (Exception e) {
+            Toast.makeText(this, "PDF ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        } finally {
+            try { if (output != null) output.close(); } catch (Exception ignored) { }
+            document.close();
+        }
+    }
+
+    // CSV EXPORT
+    private void exportCSV() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/csv");
+        intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_CRM.csv");
+        startActivityForResult(intent, REQ_EXPORT);
+    }
+
+    private void writeCSV(Uri uri) {
+        try {
+            OutputStream out = getContentResolver().openOutputStream(uri);
+            if (out == null) throw new IOException("File open failed");
+            OutputStreamWriter writer = new OutputStreamWriter(out, "UTF-8");
+            writer.write("\uFEFF");
+            for (int i = 0; i < FIELDS.length; i++) {
+                if (i > 0) writer.write(",");
+                writer.write(csv(FIELDS[i]));
+            }
+            writer.write("\n");
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject r = records.optJSONObject(i);
+                for (int j = 0; j < FIELDS.length; j++) {
+                    if (j > 0) writer.write(",");
+                    String value = r == null ? "" : r.optString(FIELDS[j]);
+                    if (j == 0) value = displayDate(value);
+                    writer.write(csv(value));
+                }
+                writer.write("\n");
+            }
+            writer.flush();
+            writer.close();
+            Toast.makeText(this, "CSV FILE SAVED", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Export error: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String csv(String value) {
+        if (value == null) value = "";
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
+    // NAVIGATION
+    private void goBack() {
+        if ("ENTRY".equals(currentPage)) {
+            hideKeyboard();
+            if (entryFromRecords) {
+                editing = -1;
+                entryFromRecords = false;
+                showRecords();
+            } else {
+                editing = -1;
+                showHome();
+            }
+        } else if ("RECORDS".equals(currentPage) || "REPORTS".equals(currentPage)
+                || "REMINDERS".equals(currentPage) || "REMINDER_LIST".equals(currentPage)) {
+            showHome();
+        } else if ("HOME".equals(currentPage)) {
+            new AlertDialog.Builder(this).setTitle("EXIT VIPIN SERVICE CRM")
+                    .setMessage("क्या आप ऐप बंद करना चाहते हैं?")
+                    .setNegativeButton("CANCEL", null)
+                    .setPositiveButton("EXIT", (d, w) -> finish()).show();
+        } else {
+            new AlertDialog.Builder(this).setTitle("EXIT")
+                    .setMessage("क्या आप ऐप बंद करना चाहते हैं?")
+                    .setNegativeButton("CANCEL", null)
+                    .setPositiveButton("EXIT", (d, w) -> finish()).show();
+        }
+    }
+
+    @Override public void onBackPressed() {
+        goBack();
+    }
 }
