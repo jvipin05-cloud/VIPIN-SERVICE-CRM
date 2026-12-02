@@ -212,10 +212,10 @@ public class MainActivity extends Activity {
         pageScroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         setContentView(pageScroll);
 
-        TextView header = text(title, 21, navy, true);
+        TextView header = text(title, 21, Color.WHITE, true);
         header.setGravity(Gravity.CENTER);
         header.setPadding(dp(12), dp(15), dp(12), dp(15));
-        header.setBackground(shape(gold, 18, Color.rgb(225, 190, 112)));
+        header.setBackground(gradient(Color.rgb(0, 72, 170), Color.rgb(12, 35, 90), 18));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(-1, -2);
         hp.topMargin = dp(8);
         hp.bottomMargin = dp(16);
@@ -742,15 +742,19 @@ public class MainActivity extends Activity {
     private void showLedgerCustomerForm() {
         currentPage = "LEDGER_FORM";
         pageBase("ADD LEDGER CUSTOMER");
+        LinearLayout panel = vertical();
+        panel.setPadding(dp(14), dp(14), dp(14), dp(14));
+        panel.setBackground(shape(Color.WHITE, 18, Color.rgb(95, 165, 225)));
         EditText name = edit("CUSTOMER NAME"); name.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
         EditText mobile = edit("MOBILE NUMBER"); mobile.setInputType(3);
         EditText recv = edit("OPENING RECEIVABLE (CUSTOMER SE DUE)"); recv.setInputType(8194);
         EditText pay = edit("OPENING PAYABLE (CUSTOMER KO DUE)"); pay.setInputType(8194);
-        root.addView(text("CUSTOMER NAME", 12, navy, true)); root.addView(name);
-        root.addView(text("MOBILE NUMBER", 12, navy, true)); root.addView(mobile);
-        root.addView(text("OPENING RECEIVABLE", 12, navy, true)); root.addView(recv);
-        root.addView(text("OPENING PAYABLE", 12, navy, true)); root.addView(pay);
-        addButton(root, "SAVE CUSTOMER", Color.rgb(0, 130, 90), () -> {
+        addLedgerFormField(panel, "👤  CUSTOMER NAME", name);
+        addLedgerFormField(panel, "☎  MOBILE NUMBER", mobile);
+        addLedgerFormField(panel, "↗  OPENING RECEIVABLE", recv);
+        addLedgerFormField(panel, "↙  OPENING PAYABLE", pay);
+        root.addView(panel);
+        addButton(root, "💾  SAVE CUSTOMER", Color.rgb(0, 135, 85), () -> {
             if (name.getText().toString().trim().isEmpty()) { name.setError("CUSTOMER NAME REQUIRED"); return; }
             if ((!recv.getText().toString().trim().isEmpty() && number(recv.getText().toString()) < 0) || (!pay.getText().toString().trim().isEmpty() && number(pay.getText().toString()) < 0)) { toast("Opening balance सही भरें"); return; }
             try {
@@ -763,7 +767,17 @@ public class MainActivity extends Activity {
                 ledgerAccounts.put(a); saveLedger(); toast("CUSTOMER LEDGER CREATED"); showLedgerDetail(a.optString("ID"));
             } catch (Exception e) { toast("SAVE ERROR: " + e.getMessage()); }
         });
-        addButton(root, "BACK", gold, this::showLedgerCustomers);
+        addButton(root, "←  BACK", gold, this::showLedgerCustomers);
+    }
+
+    private void addLedgerFormField(LinearLayout parent, String label, EditText field) {
+        TextView title = text(label, 12, navy, true);
+        title.setPadding(dp(2), dp(8), dp(2), dp(4));
+        parent.addView(title);
+        field.setTextSize(15);
+        field.setPadding(dp(13), dp(11), dp(13), dp(11));
+        field.setBackground(shape(Color.rgb(250, 253, 255), 12, Color.rgb(175, 195, 220)));
+        parent.addView(field, new LinearLayout.LayoutParams(-1, dp(52)));
     }
 
     private void showLedgerDetail(String customerId) {
@@ -1401,23 +1415,34 @@ public class MainActivity extends Activity {
     private void showEntry(String mode) {
         entryMode = mode == null ? "ALL" : mode;
         currentPage = "ENTRY";
-        if (editing < 0) {
-            photoUris = new String[3];
-            pdfUri = "";
-        }
+        if (editing < 0) { photoUris = new String[3]; pdfUri = ""; }
         inputs = new EditText[16];
         fieldGroups = new LinearLayout[16];
-        String entryTitle = "AMC".equals(entryMode) ? "AMC ENTRY"
-                : ("COLLECTION".equals(entryMode) ? "COLLECTION ENTRY" : "NEW SERVICE RECORD");
+        String entryTitle = "AMC".equals(entryMode) ? "⚒  AMC ENTRY"
+                : ("COLLECTION".equals(entryMode) ? "🪙  COLLECTION ENTRY" : "NEW SERVICE RECORD");
         pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : entryTitle);
+
+        LinearLayout formCard = vertical();
+        formCard.setPadding(dp(12), dp(10), dp(12), dp(12));
+        formCard.setBackground(shape(Color.WHITE, 18, Color.rgb(105, 175, 225)));
+        root.addView(formCard);
+
+        if ("AMC".equals(entryMode) || "COLLECTION".equals(entryMode)) {
+            LinearLayout detailBand = horizontal();
+            detailBand.setPadding(dp(12), dp(10), dp(12), dp(10));
+            detailBand.setBackground(gradient("AMC".equals(entryMode) ? Color.rgb(0, 75, 165) : Color.rgb(0, 115, 90),
+                    "AMC".equals(entryMode) ? Color.rgb(0, 145, 220) : Color.rgb(0, 165, 125), 12));
+            TextView detailTitle = text("AMC".equals(entryMode) ? "🛡  AMC DETAILS" : "💰  COLLECTION DETAILS", 14, Color.WHITE, true);
+            detailBand.addView(detailTitle);
+            formCard.addView(detailBand);
+        }
 
         for (int i = 0; i < FIELDS.length; i++) {
             LinearLayout group = vertical();
             fieldGroups[i] = group;
             LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
-            gp.topMargin = dp(6);
-            root.addView(group, gp);
-            // AMC and Collection are separate entry screens. Shared customer fields remain common.
+            gp.topMargin = dp(5);
+            formCard.addView(group, gp);
             boolean hideForMode = ("AMC".equals(entryMode) && (i == 2 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 14))
                     || ("COLLECTION".equals(entryMode) && (i == 1 || i == 4 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 14));
             if (hideForMode) continue;
@@ -1426,51 +1451,43 @@ public class MainActivity extends Activity {
             else if (i == 2) fieldLabel = "COLLECTION BILL NUMBER";
             else if (i == 4) fieldLabel = "AMC AMOUNT";
             else if (i == 5) fieldLabel = "COLLECTION AMOUNT";
-            group.addView(text(fieldLabel, 12, navy, true));
-
+            TextView label = text(fieldLabel, 12, navy, true);
+            label.setPadding(dp(2), dp(5), dp(2), dp(3));
+            group.addView(label);
             if (i == 14) {
                 paymentSpinner = new Spinner(this);
-                ArrayAdapter<String> a = new ArrayAdapter<>(this,
-                        android.R.layout.simple_spinner_dropdown_item, PAYMENTS);
+                ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, PAYMENTS);
                 paymentSpinner.setAdapter(a);
                 group.addView(paymentSpinner);
             } else {
                 EditText e = edit(FIELDS[i]);
                 inputs[i] = e;
+                e.setBackground(shape(Color.rgb(250, 253, 255), 12, Color.rgb(190, 205, 225)));
+                e.setPadding(dp(13), dp(10), dp(13), dp(10));
                 if (i == 0) {
-                    e.setFocusable(false);
-                    e.setHint("SELECT DATE");
-                    e.setOnClickListener(v -> pickDate(e));
+                    e.setFocusable(false); e.setHint("▦  SELECT DATE"); e.setOnClickListener(v -> pickDate(e));
                 } else {
                     e.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
-                    if (i == 4 || i == 5 || i == 6 || i == 8 || i == 9 || i == 10)
-                        e.setInputType(8194);
+                    if (i == 4 || i == 5 || i == 6 || i == 8 || i == 9 || i == 10) e.setInputType(8194);
                     if (i == 12) e.setInputType(3);
                     if (i == 7 || i == 13 || i == 15) {
-                        e.setSingleLine(false);
-                        e.setMinLines(1);
-                        e.setMaxLines(3);
-                        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                        e.setSingleLine(false); e.setMinLines(1); e.setMaxLines(3);
+                        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
                     }
                     e.setImeOptions(i == 15 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT);
                 }
-                group.addView(e);
+                group.addView(e, new LinearLayout.LayoutParams(-1, dp((i == 7 || i == 13 || i == 15) ? 58 : 50)));
                 animateIn(e);
                 if (i != 0) setupKeyboard(e, i);
             }
         }
-
         if (editing >= 0) fillEditRecord();
-
-        addButton(root, "ATTACH PHOTO (UP TO 3)", Color.rgb(86,105,145), this::choosePhoto);
-        addButton(root, "ATTACH PDF", Color.rgb(105,75,175), this::choosePDF);
-        statusText = text(attachmentStatus(), 12, Color.GRAY, false);
-        statusText.setPadding(0, dp(5), 0, dp(5));
-        root.addView(statusText);
-        addButton(root, "SAVE RECORD", Color.rgb(42,133,102), this::saveRecord);
-        addButton(root, "CANCEL / BACK", gold, this::goBack);
+        addButton(root, "📷  ATTACH PHOTO (UP TO 3)", Color.rgb(65, 95, 145), this::choosePhoto);
+        addButton(root, "📄  ATTACH PDF", Color.rgb(100, 70, 165), this::choosePDF);
+        statusText = text(attachmentStatus(), 12, Color.GRAY, true);
+        statusText.setPadding(0, dp(5), 0, dp(5)); root.addView(statusText);
+        addButton(root, "💾  SAVE RECORD", Color.rgb(0, 145, 190), this::saveRecord);
+        addButton(root, "←  CANCEL / BACK", navy, this::goBack);
     }
 
     private void setupKeyboard(EditText field, int index) {
