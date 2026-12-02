@@ -454,14 +454,14 @@ public class MainActivity extends Activity {
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(dp(3), dp(4), dp(3), dp(4));
         tile.setBackground(gradient(Color.rgb(10, 43, 83), Color.rgb(5, 25, 58), 17));
-        TextView icon = text(symbol, 23, Color.rgb(45, 198, 245), true);
+        TextView icon = text(symbol, 25, Color.rgb(45, 198, 245), true);
         icon.setGravity(Gravity.CENTER);
-        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(28)));
-        TextView title = text(label, 10, Color.WHITE, true);
+        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(31)));
+        TextView title = text(label, 11, Color.WHITE, true);
         title.setGravity(Gravity.CENTER);
         title.setMaxLines(2);
-        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(27)));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(64), 1);
+        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(30)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(72), 1);
         p.setMargins(dp(2), dp(2), dp(2), dp(2));
         row.addView(tile, p);
         tile.setOnClickListener(v -> { animatePress(tile); action.run(); });
@@ -507,10 +507,10 @@ public class MainActivity extends Activity {
         pageScroll = scroll;
 
         LinearLayout banner = horizontal();
-        banner.setPadding(dp(8), dp(5), dp(8), dp(5));
+        banner.setPadding(dp(10), dp(7), dp(10), dp(7));
         banner.setBackground(gradient(Color.rgb(24, 61, 105), Color.rgb(5, 24, 58), 18));
         TextView menu = roundHeaderIcon("☰", 21);
-        banner.addView(menu, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        banner.addView(menu, new LinearLayout.LayoutParams(dp(42), dp(42)));
         menu.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("VIPIN SERVICE CRM")
                 .setItems(new String[]{"NEW ENTRY", "PENDING CALL", "SEARCH RECORDS", "MONTHLY REPORT", "REMINDER CALL", "PERSONAL LEDGER"},
                         (d, w) -> { if (w == 0) showEntry(); else if (w == 1) showReminderList(); else if (w == 2) showRecords(); else if (w == 3) showReports(); else if (w == 4) showReminderForm(); else showLedgerCustomers(); }).show());
@@ -520,15 +520,15 @@ public class MainActivity extends Activity {
         dpv.setMargins(dp(9), 0, dp(9), 0);
         banner.addView(divider, dpv);
         LinearLayout brand = vertical();
-        brand.addView(text("VIPIN", 18, Color.WHITE, true));
-        brand.addView(text("SERVICE CRM", 15, Color.rgb(45, 220, 245), true));
-        brand.addView(text("OFFLINE MANAGEMENT SERVICE CENTER", 8, Color.WHITE, true));
+        brand.addView(text("VIPIN", 20, Color.WHITE, true));
+        brand.addView(text("SERVICE CRM", 16, Color.rgb(45, 220, 245), true));
+        brand.addView(text("OFFLINE MANAGEMENT SERVICE CENTER", 9, Color.WHITE, true));
         banner.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         TextView editPass = roundHeaderIcon("✎", 21);
-        banner.addView(editPass, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        banner.addView(editPass, new LinearLayout.LayoutParams(dp(42), dp(42)));
         editPass.setOnClickListener(v -> changePassword());
         TextView more = roundHeaderIcon("⋮", 23);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(42), dp(42));
         mp.leftMargin = dp(5);
         banner.addView(more, mp);
         more.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("MORE")
@@ -538,9 +538,9 @@ public class MainActivity extends Activity {
         root.addView(banner, bp);
 
         LinearLayout newEntryPanel = vertical();
-        newEntryPanel.setPadding(dp(7), dp(4), dp(7), dp(5));
+        newEntryPanel.setPadding(dp(9), dp(7), dp(9), dp(8));
         newEntryPanel.setBackground(gradient(Color.rgb(0, 25, 82), Color.rgb(3, 48, 115), 18));
-        TextView newTitle = text("⊕   NEW ENTRY", 22, Color.WHITE, true);
+        TextView newTitle = text("⊕   NEW ENTRY", 23, Color.WHITE, true);
         newTitle.setGravity(Gravity.CENTER);
         newEntryPanel.addView(newTitle);
         LinearLayout entryChoices = horizontal();
@@ -549,8 +549,8 @@ public class MainActivity extends Activity {
         amc.setTextSize(13); collection.setTextSize(13);
         amc.setBackground(gradient(Color.rgb(92, 220, 250), Color.rgb(170, 245, 255), 13));
         collection.setBackground(gradient(Color.rgb(194, 250, 145), Color.rgb(224, 255, 190), 13));
-        entryChoices.addView(amc, new LinearLayout.LayoutParams(0, dp(40), 1));
-        entryChoices.addView(collection, new LinearLayout.LayoutParams(0, dp(40), 1));
+        entryChoices.addView(amc, new LinearLayout.LayoutParams(0, dp(46), 1));
+        entryChoices.addView(collection, new LinearLayout.LayoutParams(0, dp(46), 1));
         newEntryPanel.addView(entryChoices);
         LinearLayout.LayoutParams nep = new LinearLayout.LayoutParams(-1, -2);
         nep.bottomMargin = dp(5);
@@ -593,12 +593,12 @@ public class MainActivity extends Activity {
                 tile.setGravity(Gravity.CENTER);
                 tile.setPadding(dp(2), dp(3), dp(2), dp(3));
                 tile.setBackground(shape(Color.rgb(239, 247, 255), 12, Color.rgb(120, 175, 225)));
-                TextView cap = text(metricIcons[i] + "  " + metricLabels[i], 10, navy, true);
+                TextView cap = text(metricIcons[i] + "  " + metricLabels[i], 11, navy, true);
                 cap.setGravity(Gravity.CENTER);
-                TextView val = text(money(totals[i]), 12, navy, true);
+                TextView val = text(money(totals[i]), 13, navy, true);
                 val.setGravity(Gravity.CENTER);
                 tile.addView(cap); tile.addView(val);
-                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, dp(54), 1);
                 tp.setMargins(dp(2), dp(2), dp(2), dp(2));
                 line.addView(tile, tp);
             }
@@ -1426,6 +1426,7 @@ public class MainActivity extends Activity {
         if (editing < 0) { photoUris = new String[3]; pdfUri = ""; }
         inputs = new EditText[16];
         fieldGroups = new LinearLayout[16];
+        paymentSpinner = null;
         String entryTitle = "AMC".equals(entryMode) ? "⚒  AMC ENTRY"
                 : ("COLLECTION".equals(entryMode) ? "🪙  COLLECTION ENTRY" : "NEW SERVICE RECORD");
         pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : entryTitle);
@@ -1451,8 +1452,11 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
             gp.topMargin = dp(5);
             formCard.addView(group, gp);
-            boolean hideForMode = ("AMC".equals(entryMode) && (i == 2 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 14))
-                    || ("COLLECTION".equals(entryMode) && (i == 1 || i == 4 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 14));
+            // AMC entry hides only collection-specific fields; collection entry hides
+            // only AMC-specific fields. Shared totals, spare, warranty, net and payment
+            // fields remain visible in both forms.
+            boolean hideForMode = ("AMC".equals(entryMode) && (i == 2 || i == 5))
+                    || ("COLLECTION".equals(entryMode) && (i == 1 || i == 4));
             if (hideForMode) continue;
             String fieldLabel = FIELDS[i];
             if (i == 1) fieldLabel = "AMC BILL NUMBER";
@@ -1595,8 +1599,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < FIELDS.length; i++) {
             if (i == 14) {
                 String value = r.optString(FIELDS[i], "CASH");
-                for (int j = 0; j < PAYMENTS.length; j++)
-                    if (PAYMENTS[j].equals(value)) paymentSpinner.setSelection(j);
+                if (paymentSpinner != null) {
+                    for (int j = 0; j < PAYMENTS.length; j++)
+                        if (PAYMENTS[j].equals(value)) paymentSpinner.setSelection(j);
+                }
             } else if (inputs[i] != null) {
                 String value = i == 6 ? readMoneyField(r, "TOTAL AMOUNT") : r.optString(FIELDS[i]);
                 inputs[i].setText(i == 0 ? displayDate(value) : value);
@@ -1700,7 +1706,7 @@ public class MainActivity extends Activity {
         try {
             for (int i = 0; i < FIELDS.length; i++) {
                 if (i == 14) {
-                    Object selected = paymentSpinner.getSelectedItem();
+                    Object selected = paymentSpinner == null ? null : paymentSpinner.getSelectedItem();
                     r.put(FIELDS[i], selected == null ? "CASH" : selected.toString().toUpperCase(Locale.ROOT));
                 } else {
                     String value = inputs[i] == null ? "" : inputs[i].getText().toString().trim();
