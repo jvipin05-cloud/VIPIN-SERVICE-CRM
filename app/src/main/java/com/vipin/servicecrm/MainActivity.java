@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
     private String pdfUri = "";
     private String currentPage = "LOGIN";
     private boolean entryFromRecords = false;
+    private String entryMode = "ALL";
     private String selectedReportMonth = "ALL MONTHS";
     private String selectedReportYear = "ALL YEARS";
 
@@ -545,8 +546,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams nep = new LinearLayout.LayoutParams(-1, -2);
         nep.bottomMargin = dp(5);
         root.addView(newEntryPanel, nep);
-        amc.setOnClickListener(v -> showEntry());
-        collection.setOnClickListener(v -> showEntry());
+        amc.setOnClickListener(v -> showEntry("AMC"));
+        collection.setOnClickListener(v -> showEntry("COLLECTION"));
 
         String[][] labels = {{"PENDING CALL", "SEARCH", "REMINDER CALL"}, {"EXPORT EXCEL", "DOWNLOAD PDF", "MONTHLY REPORT"}, {"CHANGE PASSWORD", "LOGOUT"}};
         String[][] icons = {{"☎", "⌕", "♧"}, {"▦", "⇩", "▣"}, {"▤", "⇥"}};
@@ -656,7 +657,7 @@ public class MainActivity extends Activity {
         double amount = number(t.optString("AMOUNT"));
         String type = t.optString("TYPE");
         if ("ADD RECEIVABLE".equals(type)) receivable += amount;
-        else if ("PAYMENT RECEIVED".equals(type)) receivable -= amount;
+        else if ("ADVANCE RECEIVED".equals(type) || "PAYMENT RECEIVED".equals(type)) receivable -= amount;
         else if ("ADD PAYABLE".equals(type)) payable += amount;
         else if ("PAYMENT PAID".equals(type)) payable -= amount;
         return new double[]{receivable, payable};
@@ -839,7 +840,7 @@ public class MainActivity extends Activity {
         currentPage = "LEDGER_TXN";
         pageBase(existingTransaction == null ? "NEW LEDGER TRANSACTION" : "EDIT LEDGER TRANSACTION");
         Spinner type = new Spinner(this);
-        String[] types = {"ADD RECEIVABLE", "PAYMENT RECEIVED", "ADD PAYABLE", "PAYMENT PAID"};
+        String[] types = {"ADD RECEIVABLE", "ADVANCE RECEIVED", "PAYMENT RECEIVED", "ADD PAYABLE", "PAYMENT PAID"};
         type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
         EditText amount = edit("AMOUNT"); amount.setInputType(8194);
         EditText remarks = edit("REMARKS"); remarks.setFilters(new InputFilter[]{new InputFilter.AllCaps()}); remarks.setSingleLine(false); remarks.setMinLines(2);
@@ -1164,14 +1165,8 @@ public class MainActivity extends Activity {
 
     // OFFLINE CUSTOMER REMINDERS
     private void showReminderForm() {
-        showReminderForm(null);
-    }
-
-    private void showReminderForm(JSONObject existing) {
-        final boolean isEdit = existing != null;
-        final String editingId = isEdit ? existing.optString("ID") : "";
         currentPage = "REMINDERS";
-        pageBase(isEdit ? "EDIT CUSTOMER REMINDER" : "CUSTOMER REMINDERS");
+        pageBase("CUSTOMER REMINDERS");
         root.addView(text("REMINDER TYPE", 13, navy, true));
         Spinner typeSpinner = new Spinner(this);
         String[] types = {"AMC RENEWAL REMINDER", "PAYMENT / COLLECTION REMINDER", "CUSTOMER SERVICE REMINDER"};
@@ -1196,15 +1191,6 @@ public class MainActivity extends Activity {
         root.addView(details);
 
         final Calendar selected = Calendar.getInstance();
-        if (isEdit) {
-            selected.setTimeInMillis(existing.optLong("TIME", System.currentTimeMillis()));
-            customer.setText(existing.optString("CUSTOMER"));
-            mobile.setText(existing.optString("MOBILE"));
-            details.setText(existing.optString("DETAILS"));
-            for (int n = 0; n < types.length; n++) {
-                if (types[n].equals(existing.optString("TYPE"))) typeSpinner.setSelection(n);
-            }
-        }
         TextView dateLabel = text("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", selected.get(Calendar.DAY_OF_MONTH), selected.get(Calendar.MONTH)+1, selected.get(Calendar.YEAR)), 15, ink, true);
         TextView timeLabel = text("TIME: " + String.format(Locale.US, "%02d:%02d", selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE)), 15, ink, true);
         addButton(root, "CHOOSE REMINDER DATE", navy, () -> new DatePickerDialog(this, (v, y, m, d) -> {
@@ -1218,17 +1204,15 @@ public class MainActivity extends Activity {
         }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show());
         root.addView(timeLabel);
 
-        addButton(root, isEdit ? "UPDATE REMINDER" : "SAVE & SET REMINDER", Color.rgb(0,130,95), () -> {
+        addButton(root, "SAVE & SET REMINDER", Color.rgb(0,130,95), () -> {
             String name = customer.getText().toString().trim().toUpperCase(Locale.ROOT);
             String phone = mobile.getText().toString().trim();
             String note = details.getText().toString().trim().toUpperCase(Locale.ROOT);
             if (name.isEmpty()) { customer.setError("CUSTOMER NAME REQUIRED"); customer.requestFocus(); return; }
             if (selected.getTimeInMillis() <= System.currentTimeMillis()) { toast("FUTURE DATE AND TIME SELECT करें"); return; }
             String type = types[typeSpinner.getSelectedItemPosition()];
-            if (isEdit) updateCustomerReminder(editingId, type, name, phone, note, selected.getTimeInMillis());
-            else scheduleCustomerReminder(type, name, phone, note, selected.getTimeInMillis());
+            scheduleCustomerReminder(type, name, phone, note, selected.getTimeInMillis());
         });
-        if (isEdit) addButton(root, "CANCEL", gold, this::showReminderList);
         addButton(root, "VIEW SAVED REMINDERS (" + reminders.length() + ")", Color.rgb(0,105,150), this::showReminderList);
         addButton(root, "BACK TO HOME", gold, this::showHome);
     }
@@ -1237,8 +1221,10 @@ public class MainActivity extends Activity {
         try {
             AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
             if (alarm == null) { toast("ALARM SERVICE उपलब्ध नहीं है"); return; }
+
             long id = System.currentTimeMillis();
             while (findReminderIndex(String.valueOf(id)) >= 0) id++;
+
             JSONObject item = new JSONObject();
             item.put("ID", id);
             item.put("TYPE", type);
@@ -1248,10 +1234,14 @@ public class MainActivity extends Activity {
             item.put("TIME", when);
             item.put("DONE", false);
             item.put("FIRED", false);
+
             reminders.put(item);
             saveReminders();
             scheduleSavedReminder(item);
-            requestReminderNotificationPermission();
+
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8101);
+            }
             toast("REMINDER SAVED & SET SUCCESSFULLY");
             showReminderList();
         } catch (Exception e) {
@@ -1259,71 +1249,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void updateCustomerReminder(String id, String type, String customer, String mobile, String details, long when) {
-        int index = findReminderIndex(id);
-        if (index < 0) { toast("REMINDER NOT FOUND"); showReminderList(); return; }
-        JSONObject item = reminders.optJSONObject(index);
-        if (item == null) { toast("REMINDER NOT FOUND"); showReminderList(); return; }
-        try {
-            cancelReminderAlarm(item);
-            item.put("TYPE", type);
-            item.put("CUSTOMER", customer);
-            item.put("MOBILE", mobile);
-            item.put("DETAILS", details);
-            item.put("TIME", when);
-            item.put("DONE", false);
-            item.put("FIRED", false);
-            saveReminders();
-            scheduleSavedReminder(item);
-            requestReminderNotificationPermission();
-            toast("REMINDER UPDATED & RESET TO PENDING");
-            showReminderList();
-        } catch (Exception e) {
-            toast("UPDATE ERROR: " + e.getMessage());
-        }
-    }
-
-    private void requestReminderNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8101);
-        }
-    }
-
-    private String reminderShareText(JSONObject item) {
-        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.getDefault());
-        return "VIPIN SERVICE CRM - REMINDER\n" + item.optString("TYPE")
-                + "\nCUSTOMER: " + item.optString("CUSTOMER")
-                + "\nMOBILE: " + item.optString("MOBILE")
-                + "\nDETAILS: " + item.optString("DETAILS")
-                + "\nDATE & TIME: " + fmt.format(new java.util.Date(item.optLong("TIME", 0L)));
-    }
-
-    private void copyReminder(String id) {
-        int index = findReminderIndex(id);
-        JSONObject item = index < 0 ? null : reminders.optJSONObject(index);
-        if (item == null) { toast("REMINDER NOT FOUND"); return; }
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard != null) {
-            clipboard.setPrimaryClip(ClipData.newPlainText("VIPIN CRM REMINDER", reminderShareText(item)));
-            toast("REMINDER COPIED");
-        }
-    }
-
-    private void sendReminder(String id) {
-        int index = findReminderIndex(id);
-        JSONObject item = index < 0 ? null : reminders.optJSONObject(index);
-        if (item == null) { toast("REMINDER NOT FOUND"); return; }
-        Intent share = new Intent(Intent.ACTION_SEND);
-        share.setType("text/plain");
-        share.putExtra(Intent.EXTRA_SUBJECT, "VIPIN SERVICE CRM REMINDER");
-        share.putExtra(Intent.EXTRA_TEXT, reminderShareText(item));
-        startActivity(Intent.createChooser(share, "SEND REMINDER USING"));
-    }
-
     private void showReminderList() {
         loadReminders();
         currentPage = "REMINDER_LIST";
         pageBase("SAVED CUSTOMER REMINDERS");
+
         if (reminders.length() == 0) {
             root.addView(text("NO REMINDERS SAVED", 15, ink, true));
         } else {
@@ -1333,12 +1263,14 @@ public class MainActivity extends Activity {
                 final String id = item.optString("ID");
                 final boolean done = item.optBoolean("DONE", false);
                 final boolean fired = item.optBoolean("FIRED", false);
+
                 LinearLayout card = vertical();
                 card.setPadding(dp(12), dp(12), dp(12), dp(12));
                 card.setBackground(shape(Color.WHITE, 14, Color.rgb(210,220,235)));
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
                 cp.bottomMargin = dp(10);
                 root.addView(card, cp);
+
                 card.addView(text(item.optString("TYPE"), 16, navy, true));
                 card.addView(text("CUSTOMER: " + item.optString("CUSTOMER"), 14, ink, true));
                 card.addView(text("MOBILE: " + item.optString("MOBILE"), 13, ink, false));
@@ -1346,20 +1278,19 @@ public class MainActivity extends Activity {
                 String dateTime = new java.text.SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.getDefault())
                         .format(new java.util.Date(item.optLong("TIME", 0L)));
                 card.addView(text("DATE & TIME: " + dateTime, 13, ink, false));
+
                 String status = done ? "COMPLETED" : (fired ? "NOTIFICATION SENT" :
                         (item.optLong("TIME", 0L) < System.currentTimeMillis() ? "OVERDUE" : "PENDING"));
                 card.addView(text("STATUS: " + status, 13,
                         done ? Color.rgb(0,130,75) : gold, true));
-                addButton(card, "COPY REMINDER", Color.rgb(0,105,150), () -> copyReminder(id));
-                addButton(card, "SEND REMINDER", Color.rgb(0,125,165), () -> sendReminder(id));
-                addButton(card, "EDIT REMINDER", navy, () -> {
-                    int editIndex = findReminderIndex(id);
-                    if (editIndex >= 0) showReminderForm(reminders.optJSONObject(editIndex));
-                });
-                if (!done) addButton(card, "MARK COMPLETE", Color.rgb(0,130,85), () -> completeReminder(id));
+
+                if (!done) {
+                    addButton(card, "MARK COMPLETE", Color.rgb(0,130,85), () -> completeReminder(id));
+                }
                 addButton(card, "DELETE REMINDER", Color.rgb(170,45,55), () -> confirmDeleteReminder(id));
             }
         }
+
         addButton(root, "＋ NEW REMINDER", Color.rgb(0,105,150), this::showReminderForm);
         addButton(root, "BACK TO HOME", gold, this::showHome);
     }
@@ -1401,7 +1332,10 @@ public class MainActivity extends Activity {
     }
 
     // ADD / EDIT RECORD
-    private void showEntry() {
+    private void showEntry() { showEntry("ALL"); }
+
+    private void showEntry(String mode) {
+        entryMode = mode == null ? "ALL" : mode;
         currentPage = "ENTRY";
         if (editing < 0) {
             photoUris = new String[3];
@@ -1409,7 +1343,9 @@ public class MainActivity extends Activity {
         }
         inputs = new EditText[16];
         fieldGroups = new LinearLayout[16];
-        pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : "NEW SERVICE RECORD");
+        String entryTitle = "AMC".equals(entryMode) ? "AMC ENTRY"
+                : ("COLLECTION".equals(entryMode) ? "COLLECTION ENTRY" : "NEW SERVICE RECORD");
+        pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : entryTitle);
 
         for (int i = 0; i < FIELDS.length; i++) {
             LinearLayout group = vertical();
@@ -1417,9 +1353,15 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
             gp.topMargin = dp(6);
             root.addView(group, gp);
+            // AMC and Collection are separate entry screens. Shared customer fields remain common.
+            boolean hideForMode = ("AMC".equals(entryMode) && (i == 2 || i == 5 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 14))
+                    || ("COLLECTION".equals(entryMode) && (i == 1 || i == 4 || i == 6 || i == 7 || i == 8 || i == 9 || i == 10 || i == 14));
+            if (hideForMode) continue;
             String fieldLabel = FIELDS[i];
-            if (i == 1) fieldLabel = "BILL NUMBER – (AMC)";
-            else if (i == 2) fieldLabel = "BILL NUMBER – (COLLECTION)";
+            if (i == 1) fieldLabel = "AMC BILL NUMBER";
+            else if (i == 2) fieldLabel = "COLLECTION BILL NUMBER";
+            else if (i == 4) fieldLabel = "AMC AMOUNT";
+            else if (i == 5) fieldLabel = "COLLECTION AMOUNT";
             group.addView(text(fieldLabel, 12, navy, true));
 
             if (i == 14) {
@@ -1640,6 +1582,7 @@ public class MainActivity extends Activity {
     private boolean validateAmounts() {
         int[] indexes = {4, 5, 6, 8, 9, 10};
         for (int i : indexes) {
+            if (inputs[i] == null) continue;
             String value = inputs[i].getText().toString().trim();
             if (!value.isEmpty()) {
                 String cleaned = value.replace(",", "").replace("₹", "")
@@ -1671,7 +1614,7 @@ public class MainActivity extends Activity {
                     Object selected = paymentSpinner.getSelectedItem();
                     r.put(FIELDS[i], selected == null ? "CASH" : selected.toString().toUpperCase(Locale.ROOT));
                 } else {
-                    String value = inputs[i].getText().toString().trim();
+                    String value = inputs[i] == null ? "" : inputs[i].getText().toString().trim();
                     if (i == 0) value = normalizeDate(value);
                     else value = value.toUpperCase(Locale.ROOT);
                     r.put(FIELDS[i], value);
