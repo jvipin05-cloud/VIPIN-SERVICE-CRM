@@ -1,23 +1,13 @@
 package com.vipin.servicecrm;
 
 import android.app.Activity;
-import android.app.AlarmManager;
-import android.app.DatePickerDialog;
-import android.app.TimePickerDialog;
-import android.app.PendingIntent;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.content.ClipData;
-import android.content.Context;
-import android.content.pm.PackageManager;
-import android.os.Build;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -55,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Locale;
+import java.text.NumberFormat;
 import java.util.TreeSet;
 
 public class MainActivity extends Activity {
@@ -62,37 +53,38 @@ public class MainActivity extends Activity {
     private static final String PREF = "vipin_service_crm";
     private static final String RECORDS = "records";
     private static final String PASSWORD = "password";
-    private static final String REMINDERS = "reminders";
     private static final int REQ_PHOTO = 701, REQ_EXPORT = 702, REQ_PDF = 703, REQ_REPORT_PDF = 704;
 
     private final String[] FIELDS = {
-        "DATE", "AMC BILL NUMBER", "COLLECTION BILL NUMBER", "PRODUCT NAME", "AMC", "COLLECTION",
-        "TOTAL AMOUNT", "SPARE PARTS", "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT",
-        "CUSTOMER NAME", "MOBILE NUMBER", "ADDRESS", "PAYMENT MODE", "REMARKS"
+        "DATE", "AMC BILL NUMBER", "COLLECTION BILL NUMBER", "PRODUCT NAME",
+        "AMC", "COLLECTION", "TOTAL AMOUNT", "SPARE PARTS", "SPARE AMOUNT",
+        "WARRANTY AMOUNT", "NET AMOUNT", "CUSTOMER NAME", "MOBILE NUMBER",
+        "ADDRESS", "PAYMENT MODE", "REMARKS", "ENTRY TYPE"
     };
     private final String[] PAYMENTS = {"CASH", "UPI", "PS UPI", "RKS UPI"};
     private final String[] MONEY_FIELDS = {
         "AMC", "COLLECTION", "TOTAL AMOUNT", "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT"
     };
 
-    private final int navy = Color.rgb(8, 22, 55);
-    private final int pale = Color.rgb(239, 245, 255);
-    private final int ink = Color.rgb(28, 45, 75);
-    private final int gold = Color.rgb(48, 145, 245);
+    private final int navy = Color.rgb(31, 48, 79);
+    private final int pale = Color.rgb(235, 244, 255);
+    private final int ink = Color.rgb(39, 49, 67);
+    private final int gold = Color.rgb(246, 218, 153);
 
     private LinearLayout root, recordsLayout;
     private ScrollView pageScroll;
-    private EditText[] inputs = new EditText[16];
-    private LinearLayout[] fieldGroups = new LinearLayout[16];
+    private EditText[] inputs = new EditText[17];
+    private LinearLayout[] fieldGroups = new LinearLayout[17];
     private Spinner paymentSpinner, monthSpinner, yearSpinner;
     private EditText searchBox;
     private TextView statusText;
     private JSONArray records = new JSONArray();
-    private JSONArray reminders = new JSONArray();
     private int editing = -1, photoSlot = 0;
     private String[] photoUris = new String[3];
     private String pdfUri = "";
     private String currentPage = "LOGIN";
+    private String selectedEntryType = "AMC ENTRY";
+    private String selectedMoneyFilter = "";
     private boolean entryFromRecords = false;
     private String selectedReportMonth = "ALL MONTHS";
     private String selectedReportYear = "ALL YEARS";
@@ -104,8 +96,6 @@ public class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         loadRecords();
-        loadReminders();
-        reschedulePendingReminders();
         showLogin();
     }
 
@@ -187,15 +177,13 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(pale);
 
         pageScroll = new ScrollView(this);
-        pageScroll.setFillViewport(false);
+        pageScroll.setFillViewport(true);
         pageScroll.setClipToPadding(false);
         pageScroll.setVerticalScrollBarEnabled(true);
-        pageScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         pageScroll.setFocusable(true);
         pageScroll.setFocusableInTouchMode(true);
         pageScroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-        // Extra scroll space lets the last inputs and SAVE button clear the keyboard.
-        pageScroll.setPadding(0, dp(4), 0, dp(180));
+        pageScroll.setPadding(0, dp(4), 0, dp(36));
         pageScroll.addView(root, new ScrollView.LayoutParams(-1, -2));
         setContentView(pageScroll);
 
@@ -244,108 +232,26 @@ public class MainActivity extends Activity {
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
-
-    // OFFLINE STORAGE
+ // OFFLINE STORAGE
     private void loadRecords() {
         String raw = getSharedPreferences(PREF, MODE_PRIVATE).getString(RECORDS, "[]");
         try {
             records = new JSONArray(raw);
-        } catch (Exception e) {
-            records = new JSONArray();
-        }
-        // One-time compatible migration: preserve every old AMOUNT value.
-        boolean changed = false;
-        for (int i = 0; i < records.length(); i++) {
-            JSONObject record = records.optJSONObject(i);
-            if (record == null) continue;
-            // Preserve legacy single BILL NUMBER without discarding it.
-            if (!record.has("AMC BILL NUMBER") && record.has("BILL NUMBER")) {
-                try { record.put("AMC BILL NUMBER", record.optString("BILL NUMBER")); changed = true; }
-                catch (Exception ignored) { }
+            boolean changed = false;
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject r = records.optJSONObject(i);
+                if (r == null) continue;
+                if (!r.has("AMC BILL NUMBER") && r.has("BILL NUMBER")) { r.put("AMC BILL NUMBER", r.optString("BILL NUMBER")); changed = true; }
+                if (!r.has("TOTAL AMOUNT")) { r.put("TOTAL AMOUNT", r.optString("AMOUNT", String.valueOf(number(r.optString("AMC")) + number(r.optString("COLLECTION"))))); changed = true; }
+                if (!r.has("COLLECTION BILL NUMBER")) { r.put("COLLECTION BILL NUMBER", ""); changed = true; }
+                if (!r.has("ENTRY TYPE")) { r.put("ENTRY TYPE", "AMC ENTRY"); changed = true; }
             }
-            if (!record.has("TOTAL AMOUNT") && record.has("AMOUNT")) {
-                try { record.put("TOTAL AMOUNT", record.opt("AMOUNT")); changed = true; }
-                catch (Exception ignored) { }
-            }
-            if (record.has("AMOUNT")) {
-                record.remove("AMOUNT");
-                changed = true;
-            }
-        }
-        if (changed) persist();
+            if (changed) persist();
+        } catch (Exception e) { records = new JSONArray(); }
     }
 
     private void persist() {
         getSharedPreferences(PREF, MODE_PRIVATE).edit().putString(RECORDS, records.toString()).apply();
-    }
-
-    // REMINDER STORAGE - reminders remain saved until the user deletes them.
-    private void loadReminders() {
-        String raw = getSharedPreferences(PREF, MODE_PRIVATE).getString(REMINDERS, "[]");
-        try { reminders = new JSONArray(raw); }
-        catch (Exception e) { reminders = new JSONArray(); }
-    }
-
-    private void saveReminders() {
-        getSharedPreferences(PREF, MODE_PRIVATE).edit()
-                .putString(REMINDERS, reminders.toString()).apply();
-    }
-
-    private int findReminderIndex(String id) {
-        for (int i = 0; i < reminders.length(); i++) {
-            JSONObject item = reminders.optJSONObject(i);
-            if (item != null && id.equals(item.optString("ID"))) return i;
-        }
-        return -1;
-    }
-
-    private int reminderRequestCode(long id) {
-        return (int) (id & 0x7fffffff);
-    }
-private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
-        long id = item.optLong("ID", 0L);
-        Intent alarmIntent = new Intent(this, ReminderReceiver.class);
-        alarmIntent.putExtra("reminder_id", id);
-        alarmIntent.putExtra("type", item.optString("TYPE"));
-        alarmIntent.putExtra("customer", item.optString("CUSTOMER"));
-        alarmIntent.putExtra("mobile", item.optString("MOBILE"));
-        alarmIntent.putExtra("details", item.optString("DETAILS"));
-        return PendingIntent.getBroadcast(this, reminderRequestCode(id), alarmIntent,
-                flags | PendingIntent.FLAG_IMMUTABLE);
-    }
-
-    private void scheduleSavedReminder(JSONObject item) {
-        if (item == null || item.optBoolean("DONE", false) || item.optBoolean("FIRED", false)) return;
-        long when = item.optLong("TIME", 0L);
-        if (when <= System.currentTimeMillis()) return;
-        AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-        if (alarm == null) return;
-        PendingIntent pending = reminderPendingIntent(item, PendingIntent.FLAG_UPDATE_CURRENT);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
-        } else {
-            alarm.set(AlarmManager.RTC_WAKEUP, when, pending);
-        }
-    }
-
-    private void reschedulePendingReminders() {
-        if (reminders == null) return;
-        for (int i = 0; i < reminders.length(); i++) {
-            scheduleSavedReminder(reminders.optJSONObject(i));
-        }
-    }
-
-    private void cancelReminderAlarm(JSONObject item) {
-        if (item == null) return;
-        long id = item.optLong("ID", 0L);
-        Intent alarmIntent = new Intent(this, ReminderReceiver.class);
-        PendingIntent pending = PendingIntent.getBroadcast(this, reminderRequestCode(id), alarmIntent,
-                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-        if (pending != null) {
-            AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (alarm != null) alarm.cancel(pending);
-            pending.cancel();
-        }
     }
 
     private String getPassword() {
@@ -460,18 +366,29 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
         bp.bottomMargin = dp(10);
         root.addView(banner, bp);
 
-        homeButton("ADD NEW RECORD", "＋", Color.rgb(0,112,255), Color.rgb(0,145,255), this::showEntry);
-        homeButton("SEARCH / MONTH / YEAR RECORDS", "⌕", Color.rgb(0,170,180), Color.rgb(0,180,155), this::showRecords);
+        homeButton("AMC ENTRY", "＋", Color.rgb(0,112,255), Color.rgb(0,145,255), () -> { selectedEntryType = "AMC ENTRY"; editing = -1; showEntry(); });
+        homeButton("COLLECTION ENTRY", "₹", Color.rgb(0,145,155), Color.rgb(0,185,175), () -> { selectedEntryType = "COLLECTION ENTRY"; editing = -1; showEntry(); });
+        homeButton("SEARCH / MONTH / YEAR RECORDS", "⌕", Color.rgb(0,170,180), Color.rgb(0,180,155), () -> { selectedMoneyFilter = ""; showRecords(); });
         homeButton("MONTHLY / YEARLY REPORTS", "▦", Color.rgb(103,35,235), Color.rgb(153,48,255), this::showReports);
-        homeButton("REMINDERS – AMC / COLLECTION / SERVICE", "⏰", Color.rgb(0,105,150), Color.rgb(0,160,190), this::showReminderForm);
         homeButton("EXPORT EXCEL / CSV", "▣", Color.rgb(255,105,0), Color.rgb(255,175,0), this::exportCSV);
+        homeButton("DOWNLOAD PDF", "▤", Color.rgb(35,95,155), Color.rgb(45,130,195), this::showReports);
+        homeButton("PERSONAL LEDGER", "₹", Color.rgb(0,105,150), Color.rgb(0,155,190), this::showLedger);
         homeButton("CHANGE PASSWORD", "⚙", Color.rgb(220,0,130), Color.rgb(255,35,105), this::changePassword);
         homeButton("LOG OUT", "↪", Color.rgb(90,100,120), Color.rgb(115,125,145), this::showLogin);
 
-        TextView current = text("CURRENT TOTAL", 19, navy, true);
-        current.setPadding(0, dp(16), 0, dp(4));
+        TextView current = text("CURRENT REPORT  ▼  (TAP TO OPEN)", 16, navy, true);
+        current.setPadding(dp(12), dp(14), dp(12), dp(14));
+        current.setBackground(shape(Color.WHITE, 12, Color.rgb(190,210,235)));
         root.addView(current);
-        addTotalGrid(root, calculateTotals("ALL", "ALL"));
+        LinearLayout currentReport = vertical();
+        currentReport.setVisibility(View.GONE);
+        root.addView(currentReport);
+        current.setOnClickListener(v -> {
+            boolean open = currentReport.getVisibility() != View.VISIBLE;
+            currentReport.setVisibility(open ? View.VISIBLE : View.GONE);
+            current.setText(open ? "CURRENT REPORT  ▲  (TAP TO CLOSE)" : "CURRENT REPORT  ▼  (TAP TO OPEN)");
+            if (open && currentReport.getChildCount() == 0) addTotalGrid(currentReport, calculateTotals("ALL", "ALL"));
+        });
 
         Calendar c = Calendar.getInstance();
         c.add(Calendar.MONTH, -1);
@@ -520,12 +437,6 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
         return p[2] + "-" + p[1] + "-" + p[0];
     }
 
-    private String readMoneyField(JSONObject record, String field) {
-        if (record == null) return "0";
-        if ("TOTAL AMOUNT".equals(field)) return record.optString("TOTAL AMOUNT", record.optString("AMOUNT", "0"));
-        return record.optString(field, "0");
-    }
-
     private double number(String s) {
         try {
             if (s == null) return 0;
@@ -539,7 +450,18 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
     }
 
     private String money(double value) {
-        return String.format(Locale.US, "₹ %.2f", value);
+        NumberFormat f = NumberFormat.getNumberInstance(new Locale("en", "IN"));
+        f.setMinimumFractionDigits(2);
+        f.setMaximumFractionDigits(2);
+        return "₹" + f.format(value);
+    }
+
+    private double totalAmount(JSONObject r) {
+        return number(r.optString("AMC")) + number(r.optString("COLLECTION"));
+    }
+
+    private double totalNetAmount(JSONObject r) {
+        return number(r.optString("NET AMOUNT")) + number(r.optString("WARRANTY AMOUNT"));
     }
 
     private double[] calculateTotals(String month, String year) {
@@ -551,8 +473,10 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
             if (date.isEmpty()) continue;
             if (month != null && !"ALL".equals(month) && !date.substring(5, 7).equals(month)) continue;
             if (year != null && !"ALL".equals(year) && !date.startsWith(year + "-")) continue;
-            for (int j = 0; j < MONEY_FIELDS.length; j++)
-                totals[j] += number(readMoneyField(r, MONEY_FIELDS[j]));
+            for (int j = 0; j < MONEY_FIELDS.length; j++) {
+                String f = MONEY_FIELDS[j];
+                totals[j] += "TOTAL AMOUNT".equals(f) ? totalAmount(r) : ("NET AMOUNT".equals(f) ? totalNetAmount(r) : number(r.optString(f)));
+            }
         }
         return totals;
     }
@@ -566,6 +490,7 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
             LinearLayout line = horizontal();
             for (int col = 0; col < 2; col++) {
                 int i = row * 2 + col;
+                final int moneyIndex = i;
                 LinearLayout card = vertical();
                 card.setGravity(Gravity.CENTER);
                 card.setPadding(dp(5), dp(9), dp(5), dp(9));
@@ -579,240 +504,69 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
                 LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(82), 1);
                 cp.setMargins(dp(3), dp(3), dp(3), dp(3));
                 line.addView(card, cp);
+                card.setOnClickListener(v -> { selectedMoneyFilter = MONEY_FIELDS[moneyIndex]; showRecords(); });
             }
             parent.addView(line);
         }
-                             }
-    // OFFLINE CUSTOMER REMINDERS
-    private void showReminderForm() {
-        currentPage = "REMINDERS";
-        pageBase("CUSTOMER REMINDERS");
-        root.addView(text("REMINDER TYPE", 13, navy, true));
-        Spinner typeSpinner = new Spinner(this);
-        String[] types = {"AMC RENEWAL REMINDER", "PAYMENT / COLLECTION REMINDER", "CUSTOMER SERVICE REMINDER"};
-        typeSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
-        root.addView(typeSpinner);
-
-        root.addView(text("CUSTOMER NAME", 13, navy, true));
-        EditText customer = edit("ENTER CUSTOMER NAME");
-        customer.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
-        root.addView(customer);
-
-        root.addView(text("MOBILE NUMBER", 13, navy, true));
-        EditText mobile = edit("ENTER MOBILE NUMBER");
-        mobile.setInputType(3);
-        root.addView(mobile);
-
-        root.addView(text("REMINDER DETAILS", 13, navy, true));
-        EditText details = edit("E.G. AMC DUE / PAYMENT DUE / SERVICE VISIT");
-        details.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
-        details.setSingleLine(false);
-        details.setMinLines(2);
-        root.addView(details);
-
-        final Calendar selected = Calendar.getInstance();
-        TextView dateLabel = text("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", selected.get(Calendar.DAY_OF_MONTH), selected.get(Calendar.MONTH)+1, selected.get(Calendar.YEAR)), 15, ink, true);
-        TextView timeLabel = text("TIME: " + String.format(Locale.US, "%02d:%02d", selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE)), 15, ink, true);
-        addButton(root, "CHOOSE REMINDER DATE", navy, () -> new DatePickerDialog(this, (v, y, m, d) -> {
-            selected.set(Calendar.YEAR, y); selected.set(Calendar.MONTH, m); selected.set(Calendar.DAY_OF_MONTH, d);
-            dateLabel.setText("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", d, m+1, y));
-        }, selected.get(Calendar.YEAR), selected.get(Calendar.MONTH), selected.get(Calendar.DAY_OF_MONTH)).show());
-        root.addView(dateLabel);
-        addButton(root, "CHOOSE REMINDER TIME", navy, () -> new TimePickerDialog(this, (v, h, m) -> {
-            selected.set(Calendar.HOUR_OF_DAY, h); selected.set(Calendar.MINUTE, m); selected.set(Calendar.SECOND, 0); selected.set(Calendar.MILLISECOND, 0);
-            timeLabel.setText("TIME: " + String.format(Locale.US, "%02d:%02d", h, m));
-        }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show());
-        root.addView(timeLabel);
-
-        addButton(root, "SAVE & SET REMINDER", Color.rgb(0,130,95), () -> {
-            String name = customer.getText().toString().trim().toUpperCase(Locale.ROOT);
-            String phone = mobile.getText().toString().trim();
-            String note = details.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if (name.isEmpty()) { customer.setError("CUSTOMER NAME REQUIRED"); customer.requestFocus(); return; }
-            if (selected.getTimeInMillis() <= System.currentTimeMillis()) { toast("FUTURE DATE AND TIME SELECT करें"); return; }
-            String type = types[typeSpinner.getSelectedItemPosition()];
-            scheduleCustomerReminder(type, name, phone, note, selected.getTimeInMillis());
-        });
-        addButton(root, "VIEW SAVED REMINDERS (" + reminders.length() + ")", Color.rgb(0,105,150), this::showReminderList);
-        addButton(root, "BACK TO HOME", gold, this::showHome);
-    }
-
-    private void scheduleCustomerReminder(String type, String customer, String mobile, String details, long when) {
-        try {
-            AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (alarm == null) { toast("ALARM SERVICE उपलब्ध नहीं है"); return; }
-
-            long id = System.currentTimeMillis();
-            while (findReminderIndex(String.valueOf(id)) >= 0) id++;
-
-            JSONObject item = new JSONObject();
-            item.put("ID", id);
-            item.put("TYPE", type);
-            item.put("CUSTOMER", customer);
-            item.put("MOBILE", mobile);
-            item.put("DETAILS", details);
-            item.put("TIME", when);
-            item.put("DONE", false);
-            item.put("FIRED", false);
-
-            reminders.put(item);
-            saveReminders();
-            scheduleSavedReminder(item);
-
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 8101);
-            }
-            toast("REMINDER SAVED & SET SUCCESSFULLY");
-            showReminderList();
-        } catch (Exception e) {
-            Toast.makeText(this, "REMINDER ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void showReminderList() {
-        loadReminders();
-        currentPage = "REMINDER_LIST";
-        pageBase("SAVED CUSTOMER REMINDERS");
-
-        if (reminders.length() == 0) {
-            root.addView(text("NO REMINDERS SAVED", 15, ink, true));
-        } else {
-            for (int i = reminders.length() - 1; i >= 0; i--) {
-                JSONObject item = reminders.optJSONObject(i);
-                if (item == null) continue;
-                final String id = item.optString("ID");
-                final boolean done = item.optBoolean("DONE", false);
-                final boolean fired = item.optBoolean("FIRED", false);
-
-                LinearLayout card = vertical();
-                card.setPadding(dp(12), dp(12), dp(12), dp(12));
-                card.setBackground(shape(Color.WHITE, 14, Color.rgb(210,220,235)));
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
-                cp.bottomMargin = dp(10);
-                root.addView(card, cp);
-
-                card.addView(text(item.optString("TYPE"), 16, navy, true));
-                card.addView(text("CUSTOMER: " + item.optString("CUSTOMER"), 14, ink, true));
-                card.addView(text("MOBILE: " + item.optString("MOBILE"), 13, ink, false));
-                card.addView(text("DETAILS: " + item.optString("DETAILS"), 13, ink, false));
-                String dateTime = new java.text.SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.getDefault())
-                        .format(new java.util.Date(item.optLong("TIME", 0L)));
-                card.addView(text("DATE & TIME: " + dateTime, 13, ink, false));
-
-                String status = done ? "COMPLETED" : (fired ? "NOTIFICATION SENT" :
-                        (item.optLong("TIME", 0L) < System.currentTimeMillis() ? "OVERDUE" : "PENDING"));
-                card.addView(text("STATUS: " + status, 13,
-                        done ? Color.rgb(0,130,75) : gold, true));
-
-                if (!done) {
-                    addButton(card, "MARK COMPLETE", Color.rgb(0,130,85), () -> completeReminder(id));
-                }
-                addButton(card, "DELETE REMINDER", Color.rgb(170,45,55), () -> confirmDeleteReminder(id));
-            }
-        }
-
-        addButton(root, "＋ NEW REMINDER", Color.rgb(0,105,150), this::showReminderForm);
-        addButton(root, "BACK TO HOME", gold, this::showHome);
-    }
-
-    private void completeReminder(String id) {
-        int index = findReminderIndex(id);
-        if (index < 0) return;
-        JSONObject item = reminders.optJSONObject(index);
-        if (item == null) return;
-        try {
-            item.put("DONE", true);
-            cancelReminderAlarm(item);
-            saveReminders();
-            toast("REMINDER MARKED COMPLETE");
-            showReminderList();
-        } catch (Exception e) {
-            toast("ERROR: " + e.getMessage());
-        }
-    }
-
-    private void confirmDeleteReminder(String id) {
-        new AlertDialog.Builder(this)
-                .setTitle("DELETE REMINDER?")
-                .setMessage("क्या आप यह Reminder हमेशा के लिए हटाना चाहते हैं?")
-                .setNegativeButton("CANCEL", null)
-                .setPositiveButton("DELETE", (dialog, which) -> {
-                    int index = findReminderIndex(id);
-                    if (index < 0) return;
-                    JSONObject item = reminders.optJSONObject(index);
-                    cancelReminderAlarm(item);
-                    JSONArray updated = new JSONArray();
-                    for (int i = 0; i < reminders.length(); i++) {
-                        if (i != index) updated.put(reminders.opt(i));
-                    }
-                    reminders = updated;
-                    saveReminders();
-                    showReminderList();
-                }).show();
     }
     // ADD / EDIT RECORD
+    private void chooseEntryType() {
+        new AlertDialog.Builder(this).setTitle("SELECT ENTRY TYPE")
+                .setItems(new String[]{"AMC ENTRY", "COLLECTION ENTRY"}, (d, which) -> {
+                    selectedEntryType = which == 0 ? "AMC ENTRY" : "COLLECTION ENTRY";
+                    showEntry();
+                }).show();
+    }
+
     private void showEntry() {
         currentPage = "ENTRY";
-        if (editing < 0) {
-            photoUris = new String[3];
-            pdfUri = "";
-        }
-        inputs = new EditText[16];
-        fieldGroups = new LinearLayout[16];
-        pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : "NEW SERVICE RECORD");
-
+        if (editing < 0) { photoUris = new String[3]; pdfUri = ""; }
+        inputs = new EditText[17];
+        fieldGroups = new LinearLayout[17];
+        pageBase(editing >= 0 ? "EDIT SERVICE RECORD" : selectedEntryType);
         for (int i = 0; i < FIELDS.length; i++) {
-            LinearLayout group = vertical();
-            fieldGroups[i] = group;
+            LinearLayout group = vertical(); fieldGroups[i] = group;
+            boolean oldRecord = editing >= 0;
+            if (!oldRecord && (("AMC ENTRY".equals(selectedEntryType) && i == 2)
+                    || ("COLLECTION ENTRY".equals(selectedEntryType) && i == 1))) {
+                group.setVisibility(View.GONE);
+            }
             LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
-            gp.topMargin = dp(6);
-            root.addView(group, gp);
-            String fieldLabel = FIELDS[i];
-            if (i == 1) fieldLabel = "BILL NUMBER – (AMC)";
-            else if (i == 2) fieldLabel = "BILL NUMBER – (COLLECTION)";
-            group.addView(text(fieldLabel, 12, navy, true));
-
-            if (i == 14) {
+            gp.topMargin = dp(6); root.addView(group, gp);
+            group.addView(text(FIELDS[i], 12, navy, true));
+            if (i == 16) {
+                group.addView(text(selectedEntryType, 14, navy, true));
+            } else if (i == 14) {
                 paymentSpinner = new Spinner(this);
-                ArrayAdapter<String> a = new ArrayAdapter<>(this,
-                        android.R.layout.simple_spinner_dropdown_item, PAYMENTS);
-                paymentSpinner.setAdapter(a);
+                paymentSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, PAYMENTS));
                 group.addView(paymentSpinner);
             } else {
-                EditText e = edit(FIELDS[i]);
-                inputs[i] = e;
-                if (i == 0) {
-                    e.setFocusable(false);
-                    e.setHint("SELECT DATE");
-                    e.setOnClickListener(v -> pickDate(e));
-                } else {
+                EditText e = edit(FIELDS[i]); inputs[i] = e;
+                if (i == 0) { e.setFocusable(false); e.setHint("SELECT DATE"); e.setOnClickListener(v -> pickDate(e)); }
+                else {
                     e.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
-                    if (i == 4 || i == 5 || i == 6 || i == 8 || i == 9 || i == 10)
-                        e.setInputType(8194);
+                    if (i == 4 || i == 5 || i == 6 || i == 8 || i == 9 || i == 10) e.setInputType(8194);
                     if (i == 12) e.setInputType(3);
-                    if (i == 7 || i == 13 || i == 15) {
-                        e.setSingleLine(false);
-                        e.setMinLines(1);
-                        e.setMaxLines(3);
-                        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-                    }
+                    if (i == 7 || i == 13 || i == 15) { e.setSingleLine(false); e.setMinLines(1); e.setMaxLines(3); e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE); }
                     e.setImeOptions(i == 15 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT);
                 }
-                group.addView(e);
-                animateIn(e);
-                if (i != 0) setupKeyboard(e, i);
+                group.addView(e); animateIn(e); if (i != 0) setupKeyboard(e, i);
             }
         }
-
+        if (inputs[6] != null) { inputs[6].setFocusable(false); inputs[6].setHint("AUTO: AMC + COLLECTION"); }
+        TextWatcher totalWatcher = new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int c, int a) { }
+            public void onTextChanged(CharSequence s, int st, int before, int count) {
+                if (inputs[6] != null) inputs[6].setText(String.valueOf(number(inputs[4] == null ? "0" : inputs[4].getText().toString()) + number(inputs[5] == null ? "0" : inputs[5].getText().toString())));
+            }
+            public void afterTextChanged(Editable e) { }
+        };
+        if (inputs[4] != null) inputs[4].addTextChangedListener(totalWatcher);
+        if (inputs[5] != null) inputs[5].addTextChangedListener(totalWatcher);
         if (editing >= 0) fillEditRecord();
-
         addButton(root, "ATTACH PHOTO (UP TO 3)", Color.rgb(86,105,145), this::choosePhoto);
         addButton(root, "ATTACH PDF", Color.rgb(105,75,175), this::choosePDF);
-        statusText = text(attachmentStatus(), 12, Color.GRAY, false);
-        statusText.setPadding(0, dp(5), 0, dp(5));
-        root.addView(statusText);
+        statusText = text(attachmentStatus(), 12, Color.GRAY, false); statusText.setPadding(0, dp(5), 0, dp(5)); root.addView(statusText);
         addButton(root, "SAVE RECORD", Color.rgb(42,133,102), this::saveRecord);
         addButton(root, "CANCEL / BACK", gold, this::goBack);
     }
@@ -827,7 +581,7 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
                     && event.getAction() == KeyEvent.ACTION_DOWN;
             if (action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_DONE || enter) {
                 int next = index + 1;
-                while (next < FIELDS.length && (next == 0 || next == 14)) next++;
+                while (next < FIELDS.length && (next == 0 || next == 14 || (inputs[next] == null && next != 16))) next++;
                 if (next < FIELDS.length && inputs[next] != null) {
                     EditText nextField = inputs[next];
                     nextField.requestFocus();
@@ -849,45 +603,27 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
 
     private void scrollToInput(EditText field) {
         if (pageScroll == null || field == null) return;
-
-        // Move the whole active field group above the keyboard.
         int index = findInputIndex(field);
         final View target = index >= 0 && fieldGroups != null && fieldGroups[index] != null
                 ? fieldGroups[index] : field;
-
         Runnable reveal = () -> {
             if (pageScroll == null || target.getWindowToken() == null) return;
             try {
                 Rect visible = new Rect();
                 getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-
-                int[] location = new int[2];
-                target.getLocationOnScreen(location);
-                int targetTop = location[1];
-                int targetBottom = targetTop + target.getHeight();
-
-                // Keep a safe gap above the keyboard, including Samsung IME.
-                int safeTop = visible.top + dp(12);
-                int safeBottom = visible.bottom - dp(115);
-                int delta = 0;
-
-                if (targetBottom > safeBottom) {
-                    delta = targetBottom - safeBottom;
-                } else if (targetTop < safeTop) {
-                    delta = targetTop - safeTop;
-                }
-
-                if (delta != 0) pageScroll.smoothScrollBy(0, delta);
-                field.requestRectangleOnScreen(
-                        new Rect(0, 0, field.getWidth(), field.getHeight()), true);
+                int[] pos = new int[2];
+                target.getLocationOnScreen(pos);
+                int bottom = pos[1] + target.getHeight();
+                int limit = visible.bottom - dp(24);
+                if (bottom > limit) pageScroll.smoothScrollBy(0, bottom - limit + dp(18));
+                else if (pos[1] < visible.top + dp(10))
+                    pageScroll.smoothScrollBy(0, pos[1] - visible.top - dp(12));
+                field.requestRectangleOnScreen(new Rect(0, 0, field.getWidth(), field.getHeight()), true);
             } catch (Exception ignored) { }
         };
-
-        // Recheck after focus and after the keyboard has resized the window.
         pageScroll.post(reveal);
-        pageScroll.postDelayed(reveal, 180);
-        pageScroll.postDelayed(reveal, 420);
-        pageScroll.postDelayed(reveal, 750);
+        pageScroll.postDelayed(reveal, 250);
+        pageScroll.postDelayed(reveal, 550);
     }
 
     private int findInputIndex(EditText field) {
@@ -911,13 +647,14 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
     private void fillEditRecord() {
         JSONObject r = records.optJSONObject(editing);
         if (r == null) return;
+        selectedEntryType = r.optString("ENTRY TYPE", "AMC ENTRY");
         for (int i = 0; i < FIELDS.length; i++) {
             if (i == 14) {
                 String value = r.optString(FIELDS[i], "CASH");
                 for (int j = 0; j < PAYMENTS.length; j++)
                     if (PAYMENTS[j].equals(value)) paymentSpinner.setSelection(j);
             } else if (inputs[i] != null) {
-                String value = i == 6 ? readMoneyField(r, "TOTAL AMOUNT") : r.optString(FIELDS[i]);
+                String value = r.optString(FIELDS[i]);
                 inputs[i].setText(i == 0 ? displayDate(value) : value);
             }
         }
@@ -965,60 +702,25 @@ private PendingIntent reminderPendingIntent(JSONObject item, int flags) {
                 + ((pdfUri == null || pdfUri.isEmpty()) ? "NOT ATTACHED" : "ATTACHED");
     }
 
-    @Override
-protected void onActivityResult(int requestCode,
-        int resultCode, Intent data) {
-
-    super.onActivityResult(requestCode, resultCode, data);
-
-    if (resultCode != RESULT_OK || data == null ||
-            data.getData() == null) return;
-
-    Uri uri = data.getData();
-
-    if (requestCode == REQ_EXPORT) {
-
-        try {
-            int flags = data.getFlags() &
-                    (Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-
-            getContentResolver().takePersistableUriPermission(
-                    uri, flags);
-
-            getSharedPreferences("CSV_EXPORT_PREFS", MODE_PRIVATE)
-                    .edit()
-                    .putString("csv_uri", uri.toString())
-                    .apply();
-
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
             writeCSV(uri);
-
-        } catch (Exception e) {
-            Toast.makeText(this,
-                    "Export error: " + e.getMessage(),
-                    Toast.LENGTH_LONG).show();
+            return;
         }
-        return;
+        if (requestCode == REQ_REPORT_PDF) {
+            writeMonthlyPDF(uri);
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) { }
+        if (requestCode == REQ_PHOTO) photoUris[photoSlot] = uri.toString();
+        else if (requestCode == REQ_PDF) pdfUri = uri.toString();
+        if (statusText != null) statusText.setText(attachmentStatus());
     }
-
-    if (requestCode == REQ_REPORT_PDF) {
-        writeMonthlyPDF(uri);
-        return;
-    }
-
-    try {
-        getContentResolver().takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-    } catch (Exception ignored) { }
-
-    if (requestCode == REQ_PHOTO)
-        photoUris[photoSlot] = uri.toString();
-    else if (requestCode == REQ_PDF)
-        pdfUri = uri.toString();
-
-    if (statusText != null)
-        statusText.setText(attachmentStatus());
-}
 
     private boolean validateAmounts() {
         int[] indexes = {4, 5, 6, 8, 9, 10};
@@ -1051,7 +753,9 @@ protected void onActivityResult(int requestCode,
         JSONObject r = new JSONObject();
         try {
             for (int i = 0; i < FIELDS.length; i++) {
-                if (i == 14) {
+                if (i == 16) {
+                    r.put(FIELDS[i], selectedEntryType);
+                } else if (i == 14) {
                     Object selected = paymentSpinner.getSelectedItem();
                     r.put(FIELDS[i], selected == null ? "CASH" : selected.toString().toUpperCase(Locale.ROOT));
                 } else {
@@ -1061,6 +765,7 @@ protected void onActivityResult(int requestCode,
                     r.put(FIELDS[i], value);
                 }
             }
+            r.put("TOTAL AMOUNT", String.valueOf(number(r.optString("AMC")) + number(r.optString("COLLECTION"))));
             for (int i = 0; i < 3; i++) r.put("PHOTO" + (i + 1), photoUris[i] == null ? "" : photoUris[i]);
             r.put("PDF", pdfUri == null ? "" : pdfUri);
 
@@ -1152,8 +857,7 @@ protected void onActivityResult(int requestCode,
         public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { action.run(); }
         public void onNothingSelected(AdapterView<?> p) { }
     }
-
-    private void renderRecords() {
+private void renderRecords() {
         if (recordsLayout == null) return;
         recordsLayout.removeAllViews();
         String q = searchBox == null ? "" : searchBox.getText().toString().toLowerCase(Locale.ROOT).trim();
@@ -1168,10 +872,13 @@ protected void onActivityResult(int requestCode,
             StringBuilder all = new StringBuilder();
             for (String field : FIELDS) all.append(r.optString(field)).append(' ');
             if (!all.toString().toLowerCase(Locale.ROOT).contains(q)) continue;
+            if (!selectedMoneyFilter.isEmpty() && number(r.optString(selectedMoneyFilter)) == 0) continue;
 
             shown++;
-            for (int j = 0; j < MONEY_FIELDS.length; j++)
-                totals[j] += number(readMoneyField(r, MONEY_FIELDS[j]));
+            for (int j = 0; j < MONEY_FIELDS.length; j++) {
+                String f = MONEY_FIELDS[j];
+                totals[j] += "TOTAL AMOUNT".equals(f) ? totalAmount(r) : ("NET AMOUNT".equals(f) ? totalNetAmount(r) : number(r.optString(f)));
+            }
 
             final int index = i;
             LinearLayout card = vertical();
@@ -1182,10 +889,8 @@ protected void onActivityResult(int requestCode,
             card.addView(title);
             for (String field : FIELDS) {
                 if ("DATE".equals(field) || "CUSTOMER NAME".equals(field)) continue;
-                String displayField = field;
-                if ("AMC BILL NUMBER".equals(field)) displayField = "BILL NUMBER – (AMC)";
-                else if ("COLLECTION BILL NUMBER".equals(field)) displayField = "BILL NUMBER – (COLLECTION)";
-                TextView line = text(displayField + ": " + r.optString(field), 12, ink, true);
+                String shownValue = "TOTAL AMOUNT".equals(field) ? money(totalAmount(r)) : r.optString(field);
+                TextView line = text(field + ": " + shownValue, 12, ink, true);
                 line.setPadding(0, dp(2), 0, dp(2));
                 card.addView(line);
             }
@@ -1221,6 +926,11 @@ protected void onActivityResult(int requestCode,
             recordsLayout.addView(card, cp);
         }
 
+        if (!selectedMoneyFilter.isEmpty()) {
+            TextView filterTitle = text("AMOUNT FILTER: " + selectedMoneyFilter, 14, navy, true);
+            recordsLayout.addView(filterTitle);
+            addButton(recordsLayout, "CLEAR AMOUNT FILTER", gold, () -> { selectedMoneyFilter = ""; renderRecords(); });
+        }
         TextView count = text("MATCHING RECORDS: " + shown, 14, navy, true);
         count.setPadding(0, dp(10), 0, dp(5));
         recordsLayout.addView(count);
@@ -1240,6 +950,10 @@ protected void onActivityResult(int requestCode,
             p.topMargin = dp(3);
             parent.addView(t, p);
         }
+        TextView netTotal = text("TOTAL NET AMOUNT : " + money(totals[5]), 14, ink, true);
+        netTotal.setPadding(dp(10), dp(7), dp(10), dp(7));
+        netTotal.setBackground(shape(Color.WHITE, 8, Color.rgb(0,145,190)));
+        parent.addView(netTotal);
     }
 
     private void copyRecord(JSONObject r) {
@@ -1251,6 +965,7 @@ protected void onActivityResult(int requestCode,
             toast("पूरा रिकॉर्ड COPY हो गया");
         }
     }
+
     private Button smallButton(String label) {
         Button b = new Button(this);
         b.setText(label);
@@ -1274,6 +989,83 @@ protected void onActivityResult(int requestCode,
                     renderRecords();
                     toast("RECORD DELETED");
                 }).show();
+    }
+
+
+    // PERSONAL LEDGER - independent offline accounts
+    private JSONArray ledgerData() {
+        try { return new JSONArray(getSharedPreferences(PREF, MODE_PRIVATE).getString("personal_ledger", "[]")); }
+        catch (Exception e) { return new JSONArray(); }
+    }
+    private void saveLedger(JSONArray a) {
+        getSharedPreferences(PREF, MODE_PRIVATE).edit().putString("personal_ledger", a.toString()).apply();
+    }
+    private void showLedger() {
+        currentPage = "LEDGER";
+        pageBase("PERSONAL LEDGER");
+        EditText person = edit("PERSON NAME");
+        EditText opening = edit("OPENING BALANCE (₹)");
+        opening.setInputType(8194);
+        root.addView(person); root.addView(opening);
+        addButton(root, "CREATE / OPEN ACCOUNT", navy, () -> {
+            String name = person.getText().toString().trim().toUpperCase(Locale.ROOT);
+            if (name.isEmpty()) { person.setError("NAME REQUIRED"); return; }
+            JSONArray a = ledgerData();
+            boolean found = false;
+            for (int i=0;i<a.length();i++) if (a.optJSONObject(i).optString("name").equals(name)) found=true;
+            if (!found) {
+                JSONObject o = new JSONObject();
+                try { o.put("name",name); o.put("opening",number(opening.getText().toString())); o.put("items",new JSONArray()); a.put(o); saveLedger(a); }
+                catch(Exception ignored) {}
+            }
+            showLedgerAccount(name);
+        });
+        JSONArray a = ledgerData();
+        for (int i=0;i<a.length();i++) {
+            JSONObject o=a.optJSONObject(i); if(o==null) continue;
+            final String n=o.optString("name");
+            addButton(root,n,Color.rgb(0,115,170),()->showLedgerAccount(n));
+        }
+        addButton(root,"BACK TO HOME",gold,this::showHome);
+    }
+    private void showLedgerAccount(String name) {
+        currentPage="LEDGER_ACCOUNT";
+        pageBase("LEDGER : "+name);
+        JSONArray accounts=ledgerData(); JSONObject account=null; int ai=-1;
+        for(int i=0;i<accounts.length();i++) if(accounts.optJSONObject(i).optString("name").equals(name)){account=accounts.optJSONObject(i);ai=i;break;}
+        if(account==null){showLedger();return;}
+        final JSONObject acc=account; final int accountIndex=ai;
+        EditText date=edit("DATE (DD-MM-YYYY)"); EditText note=edit("DETAIL / REMARKS");
+        EditText amount=edit("AMOUNT"); amount.setInputType(8194);
+        Spinner mode=new Spinner(this); mode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"MONEY RECEIVED","MONEY GIVEN"}));
+        root.addView(date); root.addView(note); root.addView(amount); root.addView(mode);
+        addButton(root,"ADD TRANSACTION",navy,()->{
+            double v=number(amount.getText().toString()); if(v<=0){amount.setError("VALID AMOUNT REQUIRED");return;}
+            String dt=normalizeDate(date.getText().toString()); if(dt.isEmpty()){date.setError("DATE DD-MM-YYYY");return;}
+            try { JSONArray items=acc.optJSONArray("items"); if(items==null)items=new JSONArray();
+                JSONObject t=new JSONObject(); t.put("date",dt);t.put("note",note.getText().toString().toUpperCase(Locale.ROOT));t.put("amount",v);t.put("mode",mode.getSelectedItem().toString());items.put(t);acc.put("items",items);accounts.put(accountIndex,acc);saveLedger(accounts);showLedgerAccount(name);
+            } catch(Exception ignored){}
+        });
+        double received=0,given=0; JSONArray items=acc.optJSONArray("items"); if(items==null)items=new JSONArray();
+        for(int i=0;i<items.length();i++){JSONObject t=items.optJSONObject(i);if(t==null)continue;if(t.optString("mode").equals("MONEY RECEIVED"))received+=t.optDouble("amount");else given+=t.optDouble("amount");}
+        double opening=acc.optDouble("opening");
+        TextView summary=text("OPENING: "+money(opening)+"   RECEIVED: "+money(received)+"   GIVEN: "+money(given)+"   BALANCE: "+money(opening+received-given),13,navy,true);
+        summary.setPadding(0,dp(12),0,dp(12));root.addView(summary);
+        for(int i=items.length()-1;i>=0;i--){JSONObject t=items.optJSONObject(i);if(t==null)continue;
+            root.addView(text(displayDate(t.optString("date"))+" | "+t.optString("mode")+" | "+money(t.optDouble("amount"))+" | "+t.optString("note"),13,ink,true));
+        }
+        addButton(root,"EXPORT LEDGER CSV",Color.rgb(0,135,160),()->exportLedgerCSV(acc));
+        addButton(root,"BACK TO LEDGER",gold,this::showLedger);
+    }
+    private void exportLedgerCSV(JSONObject acc) {
+        try {
+            StringBuilder b=new StringBuilder("DATE,TYPE,AMOUNT,DETAIL\\n");
+            JSONArray a=acc.optJSONArray("items"); if(a==null)a=new JSONArray();
+            for(int i=0;i<a.length();i++){JSONObject t=a.optJSONObject(i);if(t!=null)b.append(csv(displayDate(t.optString("date")))).append(",").append(csv(t.optString("mode"))).append(",").append(csv(String.valueOf(t.optDouble("amount")))).append(",").append(csv(t.optString("note"))).append("\\n");}
+            Intent in=new Intent(Intent.ACTION_CREATE_DOCUMENT);in.addCategory(Intent.CATEGORY_OPENABLE);in.setType("text/csv");in.putExtra(Intent.EXTRA_TITLE,"LEDGER_"+acc.optString("name").replace(" ","_")+".csv");
+            // Export through the existing document flow is intentionally not hijacked; share CSV text instead.
+            Intent share=new Intent(Intent.ACTION_SEND);share.setType("text/plain");share.putExtra(Intent.EXTRA_SUBJECT,"PERSONAL LEDGER "+acc.optString("name"));share.putExtra(Intent.EXTRA_TEXT,b.toString());startActivity(Intent.createChooser(share,"SHARE LEDGER CSV"));
+        } catch(Exception e){toast("LEDGER EXPORT ERROR");}
     }
 
     // REPORTS
@@ -1391,165 +1183,163 @@ protected void onActivityResult(int requestCode,
     private void writeMonthlyPDF(Uri uri) {
         PdfDocument document = new PdfDocument();
         OutputStream output = null;
-        final int pageWidth = 842, pageHeight = 595; // landscape A4-like page
-        final int left = 22, right = 22;
-        final int darkBlue = Color.rgb(8, 22, 55);
-        final int blue = Color.rgb(30, 125, 235);
-        final int paleBlue = Color.rgb(232, 242, 255);
-        final int cyan = Color.rgb(48, 190, 255);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        PdfDocument.Page page = null;
         try {
+            ArrayList<String> lines = new ArrayList<>();
+            lines.add("VIPIN SERVICE CRM");
+            lines.add("MONTHLY / YEARLY SERVICE REPORT");
+            lines.add("PERIOD: " + selectedReportMonth + " / " + selectedReportYear);
+            lines.add("============================================================");
+            lines.add("");
+            int count = 0;
+            for (int i = 0; i < records.length(); i++) {
+                JSONObject r = records.optJSONObject(i);
+                if (r == null || !matchesDate(r.optString("DATE"),
+                        selectedReportMonth, selectedReportYear)) continue;
+                count++;
+                lines.add("RECORD " + count);
+                lines.add("------------------------------------------------------------");
+                for (String field : FIELDS) {
+                    String value = r.optString(field, "");
+                    if ("DATE".equals(field)) value = displayDate(value);
+                    lines.add(field + ": " + (value.isEmpty() ? "-" : value));
+                }
+                lines.add("");
+            }
+
             String monthArg = "ALL MONTHS".equals(selectedReportMonth) ? "ALL" : selectedReportMonth;
             String yearArg = "ALL YEARS".equals(selectedReportYear) ? "ALL" : selectedReportYear;
             double[] totals = calculateTotals(monthArg, yearArg);
-            ArrayList<JSONObject> selected = new ArrayList<>();
-            for (int i = 0; i < records.length(); i++) {
-                JSONObject r = records.optJSONObject(i);
-                if (r != null && matchesDate(r.optString("DATE"), selectedReportMonth, selectedReportYear)) selected.add(r);
-            }
-            final int[] pageNo = {0};
-            final float[] y = {0};
-            final PdfDocument.Page[] current = {null};
-            final String[] headers = {"DATE", "AMC BILL NO", "COLLECTION BILL NO", "PRODUCT NAME", "AMC", "COLLECTION", "TOTAL AMOUNT", "SPARE PARTS", "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT"};
-            final float[] widths = {55, 70, 78, 85, 48, 58, 70, 82, 68, 78, 66};
-            Runnable newPage = () -> {
-                if (current[0] != null) document.finishPage(current[0]);
-                PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(pageWidth, pageHeight, ++pageNo[0]).create();
-                current[0] = document.startPage(info);
-                Canvas c = current[0].getCanvas();
-                c.drawColor(Color.WHITE);
-                paint.setColor(darkBlue); c.drawRoundRect(left, 12, pageWidth-right, 82, 12, 12, paint);
-                int logoId = getResources().getIdentifier("vipin_service_crm_icon_512", "drawable", getPackageName());
-                if (logoId != 0) {
-                    try { Bitmap logo = BitmapFactory.decodeResource(getResources(), logoId); if (logo != null) { c.drawBitmap(logo, null, new android.graphics.Rect(left+8, 17, left+67, 77), paint); logo.recycle(); } } catch (Exception ignored) { }
-                } else {
-                    paint.setColor(cyan); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3); c.drawCircle(left+37, 47, 26, paint); paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(cyan); paint.setTextSize(25); paint.setTypeface(Typeface.DEFAULT_BOLD); c.drawText("V", left+29, 56, paint);
+            lines.add("============================================================");
+            lines.add("MONTHLY / YEARLY TOTAL SUMMARY");
+            lines.add("============================================================");
+            for (int i = 0; i < MONEY_FIELDS.length; i++)
+                lines.add(MONEY_FIELDS[i] + " : " + money(totals[i]));
+            lines.add("TOTAL NET AMOUNT : " + money(totals[5]));
+            lines.add("------------------------------------------------------------");
+            lines.add("TOTAL RECORDS: " + count);
+            lines.add("============================================================");
+            lines.add("Generated by VIPIN SERVICE CRM - OFFLINE REPORT");
+
+            final int pageWidth = 842, pageHeight = 595, left = 30, right = 30;
+            final int top = 42, bottom = 28;
+            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.BLACK);
+            paint.setTextSize(9.5f);
+
+            ArrayList<String> wrapped = new ArrayList<>();
+            float maxWidth = pageWidth - left - right;
+            for (String line : lines) {
+                if (line == null || line.isEmpty()) {
+                    wrapped.add("");
+                    continue;
                 }
-                paint.setColor(Color.WHITE); paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextSize(23); c.drawText("VIPIN SERVICE CRM", left+82, 43, paint);
-                paint.setTextSize(13); c.drawText("MONTHLY / YEARLY SERVICE REPORT", left+83, 65, paint);
-                paint.setTextSize(10); c.drawText("PERIOD: " + selectedReportMonth + " / " + selectedReportYear, pageWidth-170, 55, paint);
-                paint.setColor(darkBlue); paint.setTextSize(8); c.drawText("PAGE " + pageNo[0], pageWidth-right-35, 96, paint);
-                y[0] = 104;
-            };
-            newPage.run();
-            // six summary boxes, all totals read from the same saved CRM records
-            String[] summaryLabels = {"AMC", "COLLECTION", "TOTAL AMOUNT", "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT"};
-            float gap = 7, tileW = (pageWidth-left-right-gap*5)/6f, tileH = 42;
-            for (int i=0;i<6;i++) {
-                float x=left+i*(tileW+gap);
-                paint.setColor(new int[]{Color.rgb(170,220,250),Color.rgb(180,245,220),Color.rgb(255,220,170),Color.rgb(220,205,250),Color.rgb(250,195,210),Color.rgb(170,230,245)}[i]);
-                current[0].getCanvas().drawRoundRect(x,y[0],x+tileW,y[0]+tileH,5,5,paint);
-                paint.setColor(darkBlue); paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextSize(8); current[0].getCanvas().drawText(summaryLabels[i],x+5,y[0]+14,paint);
-                paint.setTextSize(11); current[0].getCanvas().drawText(money(totals[i]),x+5,y[0]+32,paint);
+                String remaining = line;
+                while (paint.measureText(remaining) > maxWidth) {
+                    int cut = remaining.length();
+                    while (cut > 1 && paint.measureText(remaining.substring(0, cut)) > maxWidth) cut--;
+                    wrapped.add(remaining.substring(0, cut));
+                    remaining = remaining.substring(cut);
+                }
+                wrapped.add(remaining);
             }
-            y[0]+=tileH+12;
-            Canvas canvas=current[0].getCanvas();
-            float tableW=0; for(float w:widths)tableW+=w;
-            paint.setColor(darkBlue); canvas.drawRect(left,y[0],left+tableW,y[0]+30,paint);
-            float x=left; paint.setColor(Color.WHITE); paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextSize(7);
-            for(int i=0;i<headers.length;i++){ canvas.drawText(headers[i],x+3,y[0]+18,paint); x+=widths[i]; }
-            y[0]+=30;
-            for(int i=0;i<selected.size();i++) {
-                if(y[0]+23>pageHeight-38) { newPage.run(); canvas=current[0].getCanvas(); paint.setColor(darkBlue); canvas.drawRect(left,y[0],left+tableW,y[0]+25,paint); x=left; paint.setColor(Color.WHITE); paint.setTextSize(7); for(int k=0;k<headers.length;k++){canvas.drawText(headers[k],x+3,y[0]+16,paint);x+=widths[k];} y[0]+=25; }
-                JSONObject r=selected.get(i); String[] vals={displayDate(r.optString("DATE")),r.optString("AMC BILL NUMBER"),r.optString("COLLECTION BILL NUMBER"),r.optString("PRODUCT NAME"),money(number(readMoneyField(r,"AMC"))),money(number(readMoneyField(r,"COLLECTION"))),money(number(readMoneyField(r,"TOTAL AMOUNT"))),r.optString("SPARE PARTS"),money(number(readMoneyField(r,"SPARE AMOUNT"))),money(number(readMoneyField(r,"WARRANTY AMOUNT"))),money(number(readMoneyField(r,"NET AMOUNT")))};
-                paint.setColor(i%2==0?paleBlue:Color.WHITE); canvas.drawRect(left,y[0],left+tableW,y[0]+23,paint);
-                paint.setColor(Color.rgb(170,190,215)); paint.setStyle(Paint.Style.STROKE); canvas.drawRect(left,y[0],left+tableW,y[0]+23,paint); x=left; for(float w:widths){x+=w;canvas.drawLine(x,y[0],x,y[0]+23,paint);} paint.setStyle(Paint.Style.FILL);
-                x=left; paint.setColor(darkBlue); paint.setTypeface(Typeface.DEFAULT); paint.setTextSize(7);
-                for(int k=0;k<vals.length;k++){String v=vals[k]==null?"":vals[k]; if(v.length()>14)v=v.substring(0,13)+"…"; canvas.drawText(v,x+3,y[0]+15,paint);x+=widths[k];}
-                y[0]+=23;
+
+            int pageNumber = 1;
+            int y = top;
+            for (String line : wrapped) {
+                boolean heading = line.equals("VIPIN SERVICE CRM")
+                        || line.equals("MONTHLY / YEARLY SERVICE REPORT")
+                        || line.equals("MONTHLY / YEARLY TOTAL SUMMARY");
+                int lineHeight = heading ? 22 : 15;
+                if (page == null || y + lineHeight > pageHeight - bottom) {
+                    if (page != null) document.finishPage(page);
+                    PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(
+                            pageWidth, pageHeight, pageNumber).create();
+                    page = document.startPage(info);
+                    pageNumber++;
+                    android.graphics.Canvas canvas = page.getCanvas();
+                    paint.setTypeface(Typeface.DEFAULT_BOLD);
+                    paint.setTextSize(8);
+                    if (pageNumber == 2) {
+                        canvas.drawText("VIPIN SERVICE CRM  |  " + selectedReportMonth + " / " + selectedReportYear,
+                                left, 22, paint);
+                    }
+                    canvas.drawText("PAGE " + (pageNumber - 1), pageWidth - 58, 22, paint);
+                    paint.setTypeface(Typeface.DEFAULT);
+                    paint.setTextSize(8.5f);
+                    y = top;
+                }
+                Typeface oldTypeface = paint.getTypeface();
+                float oldSize = paint.getTextSize();
+                if (heading) {
+                    paint.setTypeface(Typeface.DEFAULT_BOLD);
+                    paint.setTextSize(line.equals("VIPIN SERVICE CRM") ? 15f : 11f);
+                }
+                page.getCanvas().drawText(line, left, y, paint);
+                paint.setTypeface(oldTypeface);
+                paint.setTextSize(oldSize);
+                y += lineHeight;
             }
-            if(selected.isEmpty()){paint.setColor(Color.GRAY);paint.setTextSize(10);canvas.drawText("NO RECORDS FOUND FOR THIS PERIOD",left,y[0]+18,paint);y[0]+=24;}
-            y[0]+=10; paint.setColor(darkBlue); canvas.drawRoundRect(left,y[0],left+tableW,y[0]+25,5,5,paint); paint.setColor(Color.WHITE); paint.setTypeface(Typeface.DEFAULT_BOLD); paint.setTextSize(11); canvas.drawText("TOTAL RECORDS: " + selected.size(),left+12,y[0]+17,paint);
-            paint.setColor(blue); canvas.drawRect(0,pageHeight-22,pageWidth,pageHeight,paint); paint.setColor(Color.WHITE); paint.setTextSize(8); paint.setTypeface(Typeface.DEFAULT); canvas.drawText("Generated by VIPIN SERVICE CRM - OFFLINE REPORT",left,pageHeight-8,paint);
-            if(current[0]!=null)document.finishPage(current[0]);
-            output=getContentResolver().openOutputStream(uri); if(output==null)throw new IOException("PDF FILE OPEN ERROR"); document.writeTo(output); output.flush(); toast("REPORT PDF SAVED SUCCESSFULLY");
-        } catch(Exception e){Toast.makeText(this,"PDF ERROR: "+e.getMessage(),Toast.LENGTH_LONG).show();}
-        finally{try{if(output!=null)output.close();}catch(Exception ignored){} document.close();}
+            if (page != null) document.finishPage(page);
+            output = getContentResolver().openOutputStream(uri);
+            if (output == null) throw new IOException("PDF FILE OPEN ERROR");
+            document.writeTo(output);
+            output.flush();
+            toast("REPORT PDF SAVED SUCCESSFULLY");
+        } catch (Exception e) {
+            Toast.makeText(this, "PDF ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        } finally {
+            try {
+                if (output != null) output.close();
+            } catch (Exception ignored) { }
+            document.close();
+        }
     }
 
     // CSV EXPORT
     private void exportCSV() {
-    android.content.SharedPreferences prefs =
-            getSharedPreferences("CSV_EXPORT_PREFS", MODE_PRIVATE);
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/csv");
+        intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_CRM.csv");
+        startActivityForResult(intent, REQ_EXPORT);
+    }
 
-    String savedUri = prefs.getString("csv_uri", null);
-
-    if (savedUri != null) {
+    private void writeCSV(Uri uri) {
         try {
-            Uri uri = Uri.parse(savedUri);
-            writeCSV(uri);
-            return;
-        } catch (Exception e) {
-            prefs.edit().remove("csv_uri").apply();
-        }
-    }
-
-    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-    intent.addCategory(Intent.CATEGORY_OPENABLE);
-    intent.setType("text/csv");
-    intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_CRM.csv");
-    startActivityForResult(intent, REQ_EXPORT);
-    }
-    
-private void writeCSV(Uri uri) {
-    try {
-        OutputStream out =
-                getContentResolver().openOutputStream(uri, "wt");
-
-        if (out == null) throw new IOException("File open failed");
-
-        try (OutputStreamWriter writer =
-                new OutputStreamWriter(out, "UTF-8")) {
-
+            OutputStream out = getContentResolver().openOutputStream(uri);
+            if (out == null) throw new IOException("File open failed");
+            OutputStreamWriter writer = new OutputStreamWriter(out, "UTF-8");
             writer.write("\uFEFF");
-
             for (int i = 0; i < FIELDS.length; i++) {
                 if (i > 0) writer.write(",");
                 writer.write(csv(FIELDS[i]));
             }
-            writer.write("\r\n");
-
+            writer.write("\n");
             for (int i = 0; i < records.length(); i++) {
                 JSONObject r = records.optJSONObject(i);
-
                 for (int j = 0; j < FIELDS.length; j++) {
                     if (j > 0) writer.write(",");
-
-                    String value = r == null ? "" :
-                            r.optString(FIELDS[j], "");
-
+                    String value = r == null ? "" : r.optString(FIELDS[j]);
                     if (j == 0) value = displayDate(value);
-
+                    if (r != null && "TOTAL AMOUNT".equals(FIELDS[j])) value = money(totalAmount(r));
+                    if (r != null && ("AMC".equals(FIELDS[j]) || "COLLECTION".equals(FIELDS[j]) || "SPARE AMOUNT".equals(FIELDS[j]) || "WARRANTY AMOUNT".equals(FIELDS[j]) || "NET AMOUNT".equals(FIELDS[j]))) value = money(number(value));
                     writer.write(csv(value));
                 }
-                writer.write("\r\n");
+                writer.write("\n");
             }
+            writer.flush();
+            writer.close();
+            Toast.makeText(this, "CSV FILE SAVED", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Export error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
-
-        Toast.makeText(this, "EXCEL FILE UPDATED",
-                Toast.LENGTH_LONG).show();
-
-    } catch (Exception e) {
-        Toast.makeText(this, "Export error: " + e.getMessage(),
-                Toast.LENGTH_LONG).show();
-    }
-}
-
-private String csv(String value) {
-    if (value == null) value = "";
-
-    value = value.replace("\"", "\"\"");
-
-    if (value.contains(",") ||
-        value.contains("\"") ||
-        value.contains("\n") ||
-        value.contains("\r")) {
-        return "\"" + value + "\"";
     }
 
-    return value;
-}
+    private String csv(String value) {
+        if (value == null) value = "";
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
 
     // NAVIGATION
     private void goBack() {
@@ -1563,8 +1353,7 @@ private String csv(String value) {
                 editing = -1;
                 showHome();
             }
-        } else if ("RECORDS".equals(currentPage) || "REPORTS".equals(currentPage)
-                || "REMINDERS".equals(currentPage) || "REMINDER_LIST".equals(currentPage)) {
+        } else if ("RECORDS".equals(currentPage) || "REPORTS".equals(currentPage)) {
             showHome();
         } else if ("HOME".equals(currentPage)) {
             new AlertDialog.Builder(this).setTitle("EXIT VIPIN SERVICE CRM")
@@ -1582,4 +1371,4 @@ private String csv(String value) {
     @Override public void onBackPressed() {
         goBack();
     }
-}
+            }
