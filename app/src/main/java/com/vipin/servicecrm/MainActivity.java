@@ -93,7 +93,7 @@ public class MainActivity extends Activity {
     private JSONArray reminders = new JSONArray();
     private JSONArray ledgerAccounts = new JSONArray();
     private JSONArray ledgerTransactions = new JSONArray();
-    private boolean currentReportExpanded = true;
+    private boolean currentReportExpanded = false;
     private String activeLedgerCustomerId = "";
     private int editing = -1, photoSlot = 0;
     private String[] photoUris = new String[3];
@@ -635,21 +635,82 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    // Always calculate balances in DATE order, not insertion order. This keeps
+    // back-dated entries and edited transactions financially consistent.
+    private ArrayList<JSONObject> getLedgerTransactionsSorted(String customerId) {
+        ArrayList<JSONObject> list = new ArrayList<>();
+        for (int i = 0; i < ledgerTransactions.length(); i++) {
+            JSONObject t = ledgerTransactions.optJSONObject(i);
+            if (t != null && customerId.equals(t.optString("CUSTOMER_ID"))) list.add(t);
+        }
+        Collections.sort(list, (left, right) -> {
+            int byDate = normalizeDate(left.optString("DATE")).compareTo(normalizeDate(right.optString("DATE")));
+            if (byDate != 0) return byDate;
+            return left.optString("ID").compareTo(right.optString("ID"));
+        });
+        return list;
+    }
+
+    private double[] applyLedgerTransaction(double receivable, double payable, JSONObject t) {
+        if (t == null) return new double[]{receivable, payable};
+        double amount = number(t.optString("AMOUNT"));
+        String type = t.optString("TYPE");
+        if ("ADD RECEIVABLE".equals(type)) receivable += amount;
+        else if ("PAYMENT RECEIVED".equals(type)) receivable -= amount;
+        else if ("ADD PAYABLE".equals(type)) payable += amount;
+        else if ("PAYMENT PAID".equals(type)) payable -= amount;
+        return new double[]{receivable, payable};
+    }
+
     private double[] ledgerBalance(String customerId, int beforeIndex) {
         JSONObject account = ledgerAccount(customerId);
         double receivable = account == null ? 0 : number(account.optString("OPENING_RECEIVABLE", "0"));
         double payable = account == null ? 0 : number(account.optString("OPENING_PAYABLE", "0"));
-        for (int i = 0; i < ledgerTransactions.length() && i < beforeIndex; i++) {
-            JSONObject t = ledgerTransactions.optJSONObject(i);
-            if (t == null || !customerId.equals(t.optString("CUSTOMER_ID"))) continue;
-            double amount = number(t.optString("AMOUNT"));
-            String type = t.optString("TYPE");
-            if ("ADD RECEIVABLE".equals(type)) receivable += amount;
-            else if ("PAYMENT RECEIVED".equals(type)) receivable -= amount;
-            else if ("ADD PAYABLE".equals(type)) payable += amount;
-            else if ("PAYMENT PAID".equals(type)) payable -= amount;
+        ArrayList<JSONObject> sorted = getLedgerTransactionsSorted(customerId);
+        int limit = Math.min(beforeIndex, sorted.size());
+        for (int i = 0; i < limit; i++) {
+            double[] next = applyLedgerTransaction(receivable, payable, sorted.get(i));
+            receivable = next[0];
+            payable = next[1];
         }
         return new double[]{receivable, payable};
+    }
+
+    private void importCrmCustomersToLedger() {
+        int added = 0;
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject r = records.optJSONObject(i);
+            if (r == null) continue;
+            String name = r.optString("CUSTOMER NAME").trim().toUpperCase(Locale.ROOT);
+            String mobile = r.optString("MOBILE NUMBER").trim();
+            if (name.isEmpty()) continue;
+            boolean exists = false;
+            for (int j = 0; j < ledgerAccounts.length(); j++) {
+                JSONObject a = ledgerAccounts.optJSONObject(j);
+                if (a == null) continue;
+                String oldMobile = a.optString("MOBILE").trim();
+                String oldName = a.optString("NAME").trim().toUpperCase(Locale.ROOT);
+                if ((!mobile.isEmpty() && mobile.equals(oldMobile)) || name.equals(oldName)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (exists) continue;
+            try {
+                JSONObject a = new JSONObject();
+                a.put("ID", "CRM-" + System.currentTimeMillis() + "-" + i);
+                a.put("NAME", name);
+                a.put("MOBILE", mobile);
+                a.put("OPENING_RECEIVABLE", "0");
+                a.put("OPENING_PAYABLE", "0");
+                a.put("SOURCE", "CRM");
+                ledgerAccounts.put(a);
+                added++;
+            } catch (Exception ignored) { }
+        }
+        saveLedger();
+        toast(added + " CRM CUSTOMER(S) LEDGER में जोड़े गए");
+        showLedgerCustomers();
     }
 
     private void showLedgerCustomers() {
@@ -657,6 +718,7 @@ public class MainActivity extends Activity {
         currentPage = "LEDGER";
         pageBase("PERSONAL CUSTOMER LEDGER");
         addButton(root, "+ ADD CUSTOMER / OPENING BALANCE", navy, this::showLedgerCustomerForm);
+        addButton(root, "IMPORT CUSTOMERS FROM CRM RECORDS", Color.rgb(0, 105, 150), this::importCrmCustomersToLedger);
         for (int i = 0; i < ledgerAccounts.length(); i++) {
             JSONObject a = ledgerAccounts.optJSONObject(i);
             if (a == null) continue;
@@ -728,22 +790,30 @@ public class MainActivity extends Activity {
         double runR = number(a.optString("OPENING_RECEIVABLE", "0"));
         double runP = number(a.optString("OPENING_PAYABLE", "0"));
         root.addView(text("OPENING RECEIVABLE: " + money(runR) + "    OPENING PAYABLE: " + money(runP), 12, ink, true));
+        ArrayList<JSONObject> sortedTransactions = getLedgerTransactionsSorted(customerId);
         int count = 0;
-        for (int i = 0; i < ledgerTransactions.length(); i++) {
-            JSONObject t = ledgerTransactions.optJSONObject(i);
-            if (t == null || !customerId.equals(t.optString("CUSTOMER_ID"))) continue;
+        for (JSONObject t : sortedTransactions) {
             count++;
             double amount = number(t.optString("AMOUNT"));
-            String type = t.optString("TYPE");
-            if ("ADD RECEIVABLE".equals(type)) runR += amount;
-            else if ("PAYMENT RECEIVED".equals(type)) runR -= amount;
-            else if ("ADD PAYABLE".equals(type)) runP += amount;
-            else if ("PAYMENT PAID".equals(type)) runP -= amount;
-            LinearLayout card = vertical(); card.setPadding(dp(10), dp(9), dp(10), dp(9)); card.setBackground(shape(Color.WHITE, 11, Color.rgb(215,225,238)));
-            card.addView(text(displayDate(t.optString("DATE")) + "  |  " + type, 13, navy, true));
+            double[] nextBalance = applyLedgerTransaction(runR, runP, t);
+            runR = nextBalance[0];
+            runP = nextBalance[1];
+            String txnId = t.optString("ID");
+            LinearLayout card = vertical();
+            card.setPadding(dp(10), dp(9), dp(10), dp(9));
+            card.setBackground(shape(Color.WHITE, 11, Color.rgb(215,225,238)));
+            card.addView(text(displayDate(t.optString("DATE")) + "  |  " + t.optString("TYPE"), 13, navy, true));
             card.addView(text("AMOUNT: " + money(amount), 13, ink, true));
             card.addView(text("RECEIVABLE BALANCE: " + money(runR) + "   PAYABLE BALANCE: " + money(runP), 12, ink, true));
             if (!t.optString("REMARKS").isEmpty()) card.addView(text("REMARKS: " + t.optString("REMARKS"), 12, ink, false));
+            LinearLayout actions = horizontal();
+            Button editTxn = smallButton("EDIT");
+            Button deleteTxn = smallButton("DELETE");
+            actions.addView(editTxn, new LinearLayout.LayoutParams(0, dp(40), 1));
+            actions.addView(deleteTxn, new LinearLayout.LayoutParams(0, dp(40), 1));
+            card.addView(actions);
+            editTxn.setOnClickListener(v -> showLedgerTransactionForm(customerId, txnId));
+            deleteTxn.setOnClickListener(v -> confirmDeleteLedgerTransaction(customerId, txnId));
             root.addView(card);
         }
         if (count == 0) root.addView(text("अभी कोई लेन-देन नहीं है।", 13, ink, false));
@@ -751,30 +821,83 @@ public class MainActivity extends Activity {
     }
 
     private void showLedgerTransactionForm(String customerId) {
+        showLedgerTransactionForm(customerId, "");
+    }
+
+    private void showLedgerTransactionForm(String customerId, String transactionId) {
+        JSONObject editingTransaction = null;
+        if (transactionId != null && !transactionId.isEmpty()) {
+            for (int i = 0; i < ledgerTransactions.length(); i++) {
+                JSONObject candidate = ledgerTransactions.optJSONObject(i);
+                if (candidate != null && transactionId.equals(candidate.optString("ID"))) {
+                    editingTransaction = candidate;
+                    break;
+                }
+            }
+        }
+        final JSONObject existingTransaction = editingTransaction;
         currentPage = "LEDGER_TXN";
-        pageBase("NEW LEDGER TRANSACTION");
+        pageBase(existingTransaction == null ? "NEW LEDGER TRANSACTION" : "EDIT LEDGER TRANSACTION");
         Spinner type = new Spinner(this);
         String[] types = {"ADD RECEIVABLE", "PAYMENT RECEIVED", "ADD PAYABLE", "PAYMENT PAID"};
         type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
         EditText amount = edit("AMOUNT"); amount.setInputType(8194);
         EditText remarks = edit("REMARKS"); remarks.setFilters(new InputFilter[]{new InputFilter.AllCaps()}); remarks.setSingleLine(false); remarks.setMinLines(2);
         final Calendar date = Calendar.getInstance();
+        if (existingTransaction != null) {
+            String iso = normalizeDate(existingTransaction.optString("DATE"));
+            if (!iso.isEmpty()) {
+                String[] parts = iso.split("-");
+                date.set(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]) - 1, Integer.parseInt(parts[2]));
+            }
+        }
         TextView dateText = text("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", date.get(Calendar.DAY_OF_MONTH), date.get(Calendar.MONTH)+1, date.get(Calendar.YEAR)), 14, navy, true);
         addButton(root, "CHOOSE DATE", navy, () -> new DatePickerDialog(this, (v,y,m,d) -> { date.set(y,m,d); dateText.setText("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", d,m+1,y)); }, date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH)).show());
         root.addView(dateText); root.addView(text("TRANSACTION TYPE", 12, navy, true)); root.addView(type);
         root.addView(text("AMOUNT", 12, navy, true)); root.addView(amount);
         root.addView(text("REMARKS", 12, navy, true)); root.addView(remarks);
+        if (existingTransaction != null) {
+            for (int i = 0; i < types.length; i++) {
+                if (types[i].equals(existingTransaction.optString("TYPE"))) type.setSelection(i);
+            }
+            amount.setText(existingTransaction.optString("AMOUNT"));
+            remarks.setText(existingTransaction.optString("REMARKS"));
+        }
         addButton(root, "SAVE TRANSACTION", Color.rgb(0, 130, 90), () -> {
             double value = number(amount.getText().toString());
             if (value <= 0 || amount.getText().toString().trim().isEmpty()) { amount.setError("VALID AMOUNT REQUIRED"); return; }
             try {
-                JSONObject t = new JSONObject(); t.put("ID", String.valueOf(System.currentTimeMillis())); t.put("CUSTOMER_ID", customerId);
+                JSONObject t = existingTransaction == null ? new JSONObject() : existingTransaction;
+                if (existingTransaction == null) t.put("ID", String.valueOf(System.currentTimeMillis()));
+                t.put("CUSTOMER_ID", customerId);
                 t.put("DATE", String.format(Locale.US, "%04d-%02d-%02d", date.get(Calendar.YEAR), date.get(Calendar.MONTH)+1, date.get(Calendar.DAY_OF_MONTH)));
-                t.put("TYPE", types[type.getSelectedItemPosition()]); t.put("AMOUNT", String.valueOf(value)); t.put("REMARKS", remarks.getText().toString().trim().toUpperCase(Locale.ROOT));
-                ledgerTransactions.put(t); saveLedger(); toast("LEDGER TRANSACTION SAVED"); showLedgerDetail(customerId);
+                t.put("TYPE", types[type.getSelectedItemPosition()]);
+                t.put("AMOUNT", String.valueOf(value));
+                t.put("REMARKS", remarks.getText().toString().trim().toUpperCase(Locale.ROOT));
+                if (existingTransaction == null) ledgerTransactions.put(t);
+                saveLedger();
+                toast(existingTransaction == null ? "LEDGER TRANSACTION SAVED" : "LEDGER TRANSACTION UPDATED");
+                showLedgerDetail(customerId);
             } catch (Exception e) { toast("SAVE ERROR: " + e.getMessage()); }
         });
         addButton(root, "CANCEL", gold, () -> showLedgerDetail(customerId));
+    }
+
+    private void confirmDeleteLedgerTransaction(String customerId, String transactionId) {
+        new AlertDialog.Builder(this).setTitle("DELETE TRANSACTION?")
+                .setMessage("यह Ledger transaction हमेशा के लिए हट जाएगा।")
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("DELETE", (dialog, which) -> {
+                    JSONArray updated = new JSONArray();
+                    for (int i = 0; i < ledgerTransactions.length(); i++) {
+                        JSONObject t = ledgerTransactions.optJSONObject(i);
+                        if (t == null || !transactionId.equals(t.optString("ID"))) updated.put(ledgerTransactions.opt(i));
+                    }
+                    ledgerTransactions = updated;
+                    saveLedger();
+                    toast("LEDGER TRANSACTION DELETED");
+                    showLedgerDetail(customerId);
+                }).show();
     }
 
     private void exportLedgerCsv() {
@@ -784,11 +907,28 @@ public class MainActivity extends Activity {
 
     private void writeLedgerCsv(Uri uri) {
         try {
-            OutputStream out = getContentResolver().openOutputStream(uri); if (out == null) throw new IOException("File open failed");
-            OutputStreamWriter w = new OutputStreamWriter(out, "UTF-8"); w.write("\uFEFFCUSTOMER,DATE,TYPE,AMOUNT,REMARKS\n");
-            for (int i=0;i<ledgerTransactions.length();i++) { JSONObject t=ledgerTransactions.optJSONObject(i); if(t==null || !activeLedgerCustomerId.equals(t.optString("CUSTOMER_ID"))) continue; JSONObject a=ledgerAccount(activeLedgerCustomerId); w.write(csv(a==null?"":a.optString("NAME"))+","+csv(displayDate(t.optString("DATE")))+","+csv(t.optString("TYPE"))+","+csv(t.optString("AMOUNT"))+","+csv(t.optString("REMARKS"))+"\n"); }
-            w.flush(); w.close(); toast("LEDGER EXCEL FILE SAVED");
-        } catch(Exception e) { toast("EXPORT ERROR: "+e.getMessage()); }
+            OutputStream out = getContentResolver().openOutputStream(uri);
+            if (out == null) throw new IOException("File open failed");
+            OutputStreamWriter w = new OutputStreamWriter(out, "UTF-8");
+            JSONObject a = ledgerAccount(activeLedgerCustomerId);
+            String customer = a == null ? "" : a.optString("NAME");
+            double runR = a == null ? 0 : number(a.optString("OPENING_RECEIVABLE", "0"));
+            double runP = a == null ? 0 : number(a.optString("OPENING_PAYABLE", "0"));
+            w.write("\uFEFFCUSTOMER,DATE,TRANSACTION TYPE,AMOUNT,RECEIVABLE BALANCE,PAYABLE BALANCE,REMARKS\n");
+            w.write(csv(customer) + ",OPENING BALANCE,OPENING," + csv("0") + "," + csv(String.valueOf(runR)) + "," + csv(String.valueOf(runP)) + ",\n");
+            for (JSONObject t : getLedgerTransactionsSorted(activeLedgerCustomerId)) {
+                double[] next = applyLedgerTransaction(runR, runP, t);
+                runR = next[0]; runP = next[1];
+                w.write(csv(customer) + "," + csv(displayDate(t.optString("DATE"))) + "," + csv(t.optString("TYPE")) + ","
+                        + csv(t.optString("AMOUNT")) + "," + csv(String.valueOf(runR)) + "," + csv(String.valueOf(runP)) + ","
+                        + csv(t.optString("REMARKS")) + "\n");
+            }
+            w.flush();
+            w.close();
+            toast("LEDGER EXCEL FILE SAVED");
+        } catch (Exception e) {
+            toast("EXPORT ERROR: " + e.getMessage());
+        }
     }
 
     private void exportLedgerPdf() {
@@ -797,22 +937,128 @@ public class MainActivity extends Activity {
     }
 
     private void writeLedgerPdf(Uri uri) {
-        PdfDocument doc = new PdfDocument(); OutputStream out = null;
+        PdfDocument doc = new PdfDocument();
+        OutputStream out = null;
+        final int pageWidth = 842, pageHeight = 595;
+        final int left = 24, right = 24, bottom = 28;
+        final float[] widths = {85f, 115f, 105f, 90f, 105f, 105f, 165f};
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        PdfDocument.Page page = null;
+        int pageNo = 0;
+        int y = 0;
+        JSONObject account = ledgerAccount(activeLedgerCustomerId);
+        String customerName = account == null ? "" : account.optString("NAME");
+        String mobile = account == null ? "" : account.optString("MOBILE");
+        double runR = account == null ? 0 : number(account.optString("OPENING_RECEIVABLE", "0"));
+        double runP = account == null ? 0 : number(account.optString("OPENING_PAYABLE", "0"));
+
         try {
-            JSONObject a = ledgerAccount(activeLedgerCustomerId); int pageNo=1; int y=55;
-            PdfDocument.Page page = doc.startPage(new PdfDocument.PageInfo.Builder(595,842,pageNo).create());
-            Canvas c=page.getCanvas(); Paint p=new Paint(Paint.ANTI_ALIAS_FLAG); c.drawColor(Color.WHITE);
-            p.setColor(navy); p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextSize(17); c.drawText("VIPIN SERVICE CRM - CUSTOMER LEDGER", 28,30,p);
-            p.setTextSize(11); c.drawText("CUSTOMER: "+(a==null?"":a.optString("NAME")),28,y,p); y+=22;
-            double[] bal=ledgerBalance(activeLedgerCustomerId,ledgerTransactions.length()); c.drawText("RECEIVABLE: "+money(bal[0])+"     PAYABLE: "+money(bal[1]),28,y,p); y+=25;
-            p.setTextSize(9); p.setColor(Color.DKGRAY);
-            for(int i=0;i<ledgerTransactions.length();i++) { JSONObject t=ledgerTransactions.optJSONObject(i); if(t==null || !activeLedgerCustomerId.equals(t.optString("CUSTOMER_ID"))) continue;
-                if(y>800) { doc.finishPage(page); page=doc.startPage(new PdfDocument.PageInfo.Builder(595,842,++pageNo).create()); c=page.getCanvas(); c.drawColor(Color.WHITE); y=35; }
-                c.drawText(displayDate(t.optString("DATE"))+" | "+t.optString("TYPE")+" | "+money(number(t.optString("AMOUNT"))),28,y,p); y+=17;
-                if(!t.optString("REMARKS").isEmpty()) { c.drawText("REMARKS: "+t.optString("REMARKS"),40,y,p); y+=15; }
+            ArrayList<JSONObject> txns = getLedgerTransactionsSorted(activeLedgerCustomerId);
+            // Each page has a small first-page header; continuation pages only show page number.
+            for (int rowIndex = -1; rowIndex < txns.size(); rowIndex++) {
+                JSONObject t = rowIndex < 0 ? null : txns.get(rowIndex);
+                if (page == null || y > pageHeight - bottom - 32) {
+                    if (page != null) {
+                        paint.setColor(navy);
+                        paint.setTypeface(Typeface.DEFAULT_BOLD);
+                        paint.setTextSize(8);
+                        page.getCanvas().drawText("PAGE " + pageNo, pageWidth - right - 45, pageHeight - 12, paint);
+                        doc.finishPage(page);
+                    }
+                    pageNo++;
+                    page = doc.startPage(new PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNo).create());
+                    Canvas canvas = page.getCanvas();
+                    canvas.drawColor(Color.WHITE);
+                    y = 26;
+                    if (pageNo == 1) {
+                        paint.setColor(navy);
+                        paint.setTypeface(Typeface.DEFAULT_BOLD);
+                        paint.setTextSize(13);
+                        canvas.drawText("VIPIN SERVICE CRM - CUSTOMER LEDGER", left, y, paint);
+                        y += 18;
+                        paint.setTypeface(Typeface.DEFAULT);
+                        paint.setTextSize(9);
+                        canvas.drawText("CUSTOMER: " + customerName + "    MOBILE: " + mobile, left, y, paint);
+                        y += 17;
+                        canvas.drawText("OPENING RECEIVABLE: " + money(runR) + "    OPENING PAYABLE: " + money(runP), left, y, paint);
+                        y += 18;
+                    } else {
+                        paint.setColor(navy);
+                        paint.setTypeface(Typeface.DEFAULT_BOLD);
+                        paint.setTextSize(10);
+                        canvas.drawText("VIPIN SERVICE CRM - CUSTOMER LEDGER (CONTINUED)", left, y, paint);
+                        y += 22;
+                    }
+                    // Table header
+                    String[] heads = {"DATE", "TYPE", "AMOUNT", "RECEIVABLE", "PAYABLE", "REMARKS", ""};
+                    float x = left;
+                    for (int c = 0; c < 7; c++) {
+                        paint.setColor(Color.rgb(8, 35, 78));
+                        page.getCanvas().drawRect(x, y, x + widths[c], y + 20, paint);
+                        paint.setColor(Color.WHITE);
+                        paint.setTypeface(Typeface.DEFAULT_BOLD);
+                        paint.setTextSize(7);
+                        page.getCanvas().drawText(heads[c], x + 4, y + 13, paint);
+                        x += widths[c];
+                    }
+                    y += 22;
+                }
+
+                String[] values;
+                if (t == null) {
+                    values = new String[]{"OPENING", "BALANCE", "—", money(runR), money(runP), "Opening balance", ""};
+                } else {
+                    double[] next = applyLedgerTransaction(runR, runP, t);
+                    runR = next[0];
+                    runP = next[1];
+                    values = new String[]{displayDate(t.optString("DATE")), t.optString("TYPE"),
+                            money(number(t.optString("AMOUNT"))), money(runR), money(runP),
+                            t.optString("REMARKS"), ""};
+                }
+                float x = left;
+                for (int c = 0; c < 7; c++) {
+                    paint.setColor((rowIndex % 2 == 0) ? Color.rgb(235, 244, 255) : Color.WHITE);
+                    page.getCanvas().drawRect(x, y, x + widths[c], y + 24, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(0.5f);
+                    paint.setColor(Color.rgb(175, 190, 210));
+                    page.getCanvas().drawRect(x, y, x + widths[c], y + 24, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.DKGRAY);
+                    paint.setTypeface(Typeface.DEFAULT);
+                    paint.setTextSize(7);
+                    String value = values[c] == null ? "" : values[c].replace('\n', ' ');
+                    while (paint.measureText(value) > widths[c] - 8 && value.length() > 3) {
+                        value = value.substring(0, value.length() - 2);
+                    }
+                    page.getCanvas().drawText(value, x + 4, y + 15, paint);
+                    x += widths[c];
+                }
+                y += 25;
             }
-            doc.finishPage(page); out=getContentResolver().openOutputStream(uri); if(out==null) throw new IOException("PDF open failed"); doc.writeTo(out); out.flush(); toast("LEDGER PDF SAVED");
-        } catch(Exception e) { toast("PDF ERROR: "+e.getMessage()); } finally { try { if(out!=null) out.close(); } catch(Exception ignored){} doc.close(); }
+
+            if (page != null) {
+                paint.setColor(navy);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextSize(8);
+                page.getCanvas().drawText("PAGE " + pageNo, pageWidth - right - 45, pageHeight - 12, paint);
+                doc.finishPage(page);
+                page = null;
+            }
+            out = getContentResolver().openOutputStream(uri);
+            if (out == null) throw new IOException("PDF open failed");
+            doc.writeTo(out);
+            out.flush();
+            toast("LEDGER PDF SAVED");
+        } catch (Exception e) {
+            if (page != null) {
+                try { doc.finishPage(page); } catch (Exception ignored) { }
+            }
+            toast("PDF ERROR: " + e.getMessage());
+        } finally {
+            try { if (out != null) out.close(); } catch (Exception ignored) { }
+            doc.close();
+        }
     }
 
     // DATE AND AMOUNT HELPERS
