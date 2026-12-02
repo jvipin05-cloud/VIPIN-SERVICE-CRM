@@ -452,17 +452,17 @@ public class MainActivity extends Activity {
     private void dashboardTile(LinearLayout row, String label, String symbol, Runnable action) {
         LinearLayout tile = vertical();
         tile.setGravity(Gravity.CENTER);
-        tile.setPadding(dp(5), dp(10), dp(5), dp(9));
+        tile.setPadding(dp(3), dp(4), dp(3), dp(4));
         tile.setBackground(gradient(Color.rgb(10, 43, 83), Color.rgb(5, 25, 58), 17));
-        TextView icon = text(symbol, 29, Color.rgb(45, 198, 245), true);
+        TextView icon = text(symbol, 23, Color.rgb(45, 198, 245), true);
         icon.setGravity(Gravity.CENTER);
-        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(42)));
-        TextView title = text(label, 12, Color.WHITE, true);
+        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(28)));
+        TextView title = text(label, 10, Color.WHITE, true);
         title.setGravity(Gravity.CENTER);
         title.setMaxLines(2);
-        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(36)));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(94), 1);
-        p.setMargins(dp(3), dp(4), dp(3), dp(4));
+        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(27)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(64), 1);
+        p.setMargins(dp(2), dp(2), dp(2), dp(2));
         row.addView(tile, p);
         tile.setOnClickListener(v -> { animatePress(tile); action.run(); });
     }
@@ -489,26 +489,34 @@ public class MainActivity extends Activity {
         editing = -1;
         entryFromRecords = false;
         root = vertical();
-        root.setPadding(dp(12), dp(10), dp(12), dp(18));
+        int statusInset = 0;
+        int statusId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (statusId > 0) statusInset = getResources().getDimensionPixelSize(statusId);
+        int navInset = 0;
+        int navId = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        if (navId > 0) navInset = getResources().getDimensionPixelSize(navId);
+        // Keep dashboard content below the phone status bar and above navigation controls.
+        root.setPadding(dp(10), statusInset + dp(4), dp(10), Math.max(dp(8), navInset / 3));
         root.setBackgroundColor(Color.rgb(249, 251, 255));
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(root);
         setContentView(scroll);
         pageScroll = scroll;
 
         LinearLayout banner = horizontal();
-        banner.setPadding(dp(10), dp(9), dp(10), dp(9));
+        banner.setPadding(dp(8), dp(5), dp(8), dp(5));
         banner.setBackground(gradient(Color.rgb(24, 61, 105), Color.rgb(5, 24, 58), 18));
         TextView menu = roundHeaderIcon("☰", 21);
-        banner.addView(menu, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        banner.addView(menu, new LinearLayout.LayoutParams(dp(38), dp(38)));
         menu.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("VIPIN SERVICE CRM")
                 .setItems(new String[]{"NEW ENTRY", "PENDING CALL", "SEARCH RECORDS", "MONTHLY REPORT", "REMINDER CALL", "PERSONAL LEDGER"},
                         (d, w) -> { if (w == 0) showEntry(); else if (w == 1) showReminderList(); else if (w == 2) showRecords(); else if (w == 3) showReports(); else if (w == 4) showReminderForm(); else showLedgerCustomers(); }).show());
         View divider = new View(this);
         divider.setBackgroundColor(Color.rgb(90, 160, 205));
-        LinearLayout.LayoutParams dpv = new LinearLayout.LayoutParams(dp(1), dp(42));
+        LinearLayout.LayoutParams dpv = new LinearLayout.LayoutParams(dp(1), dp(38));
         dpv.setMargins(dp(9), 0, dp(9), 0);
         banner.addView(divider, dpv);
         LinearLayout brand = vertical();
@@ -517,10 +525,10 @@ public class MainActivity extends Activity {
         brand.addView(text("OFFLINE MANAGEMENT SERVICE CENTER", 8, Color.WHITE, true));
         banner.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         TextView editPass = roundHeaderIcon("✎", 21);
-        banner.addView(editPass, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        banner.addView(editPass, new LinearLayout.LayoutParams(dp(38), dp(38)));
         editPass.setOnClickListener(v -> changePassword());
         TextView more = roundHeaderIcon("⋮", 23);
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(38), dp(38));
         mp.leftMargin = dp(5);
         banner.addView(more, mp);
         more.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("MORE")
@@ -530,7 +538,7 @@ public class MainActivity extends Activity {
         root.addView(banner, bp);
 
         LinearLayout newEntryPanel = vertical();
-        newEntryPanel.setPadding(dp(9), dp(7), dp(9), dp(8));
+        newEntryPanel.setPadding(dp(7), dp(4), dp(7), dp(5));
         newEntryPanel.setBackground(gradient(Color.rgb(0, 25, 82), Color.rgb(3, 48, 115), 18));
         TextView newTitle = text("⊕   NEW ENTRY", 22, Color.WHITE, true);
         newTitle.setGravity(Gravity.CENTER);
@@ -541,8 +549,8 @@ public class MainActivity extends Activity {
         amc.setTextSize(13); collection.setTextSize(13);
         amc.setBackground(gradient(Color.rgb(92, 220, 250), Color.rgb(170, 245, 255), 13));
         collection.setBackground(gradient(Color.rgb(194, 250, 145), Color.rgb(224, 255, 190), 13));
-        entryChoices.addView(amc, new LinearLayout.LayoutParams(0, dp(48), 1));
-        entryChoices.addView(collection, new LinearLayout.LayoutParams(0, dp(48), 1));
+        entryChoices.addView(amc, new LinearLayout.LayoutParams(0, dp(40), 1));
+        entryChoices.addView(collection, new LinearLayout.LayoutParams(0, dp(40), 1));
         newEntryPanel.addView(entryChoices);
         LinearLayout.LayoutParams nep = new LinearLayout.LayoutParams(-1, -2);
         nep.bottomMargin = dp(5);
@@ -560,7 +568,7 @@ public class MainActivity extends Activity {
         }
 
         LinearLayout reportHeader = horizontal();
-        reportHeader.setPadding(dp(12), dp(11), dp(12), dp(11));
+        reportHeader.setPadding(dp(9), dp(6), dp(9), dp(6));
         reportHeader.setBackground(gradient(Color.rgb(0, 40, 120), Color.rgb(5, 25, 75), 15));
         TextView reportTitle = text("▥   CURRENT REPORT", 19, Color.WHITE, true);
         reportTitle.setGravity(Gravity.CENTER_VERTICAL);
@@ -568,7 +576,7 @@ public class MainActivity extends Activity {
         TextView arrow = text(currentReportExpanded ? "⌃" : "⌄", 27, Color.WHITE, true);
         reportHeader.addView(arrow);
         LinearLayout.LayoutParams rhp = new LinearLayout.LayoutParams(-1, -2);
-        rhp.setMargins(0, dp(10), 0, dp(5));
+        rhp.setMargins(0, dp(5), 0, dp(3));
         root.addView(reportHeader, rhp);
 
         LinearLayout reportContent = vertical();
@@ -583,22 +591,22 @@ public class MainActivity extends Activity {
                 int i = r * 3 + c;
                 LinearLayout tile = vertical();
                 tile.setGravity(Gravity.CENTER);
-                tile.setPadding(dp(3), dp(6), dp(3), dp(6));
+                tile.setPadding(dp(2), dp(3), dp(2), dp(3));
                 tile.setBackground(shape(Color.rgb(239, 247, 255), 12, Color.rgb(120, 175, 225)));
                 TextView cap = text(metricIcons[i] + "  " + metricLabels[i], 10, navy, true);
                 cap.setGravity(Gravity.CENTER);
-                TextView val = text(money(totals[i]), 14, navy, true);
+                TextView val = text(money(totals[i]), 12, navy, true);
                 val.setGravity(Gravity.CENTER);
                 tile.addView(cap); tile.addView(val);
-                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, dp(72), 1);
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, dp(48), 1);
                 tp.setMargins(dp(2), dp(2), dp(2), dp(2));
                 line.addView(tile, tp);
             }
             reportContent.addView(line);
         }
-        TextView net = text("NET TOTAL AMOUNT     " + money(totals[5] + totals[4]), 15, navy, true);
+        TextView net = text("NET TOTAL AMOUNT     " + money(totals[5] + totals[4]), 13, navy, true);
         net.setGravity(Gravity.CENTER);
-        net.setPadding(dp(8), dp(9), dp(8), dp(9));
+        net.setPadding(dp(6), dp(5), dp(6), dp(5));
         net.setBackground(shape(Color.rgb(255, 238, 170), 10, Color.rgb(235, 190, 55)));
         reportContent.addView(net);
         root.addView(reportContent);
@@ -613,7 +621,7 @@ public class MainActivity extends Activity {
         dashboardTile(bottomActions, "PERSONAL LEDGER", "▣", this::showLedgerCustomers);
         dashboardTile(bottomActions, "MONTH / YEAR WISE ACCOUNT", "▦", this::showRecords);
         LinearLayout.LayoutParams lap = new LinearLayout.LayoutParams(-1, -2);
-        lap.topMargin = dp(7);
+        lap.topMargin = dp(3);
         root.addView(bottomActions, lap);
     }
 
@@ -1753,8 +1761,8 @@ public class MainActivity extends Activity {
                 android.R.layout.simple_spinner_dropdown_item, months));
         yearSpinner.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, getYears()));
-        filters.addView(monthSpinner, new LinearLayout.LayoutParams(0, dp(48), 1));
-        filters.addView(yearSpinner, new LinearLayout.LayoutParams(0, dp(48), 1));
+        filters.addView(monthSpinner, new LinearLayout.LayoutParams(0, dp(40), 1));
+        filters.addView(yearSpinner, new LinearLayout.LayoutParams(0, dp(40), 1));
         parent.addView(filters);
     }
 
