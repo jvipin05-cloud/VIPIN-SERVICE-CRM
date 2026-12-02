@@ -481,7 +481,8 @@ public class MainActivity extends Activity {
         p.setMargins(dp(3), dp(3), dp(3), dp(3));
         row.addView(card, p);
     }
-private void showHome() {
+
+    private void showHome() {
         currentPage = "HOME";
         editing = -1;
         entryFromRecords = false;
@@ -812,7 +813,8 @@ private void showHome() {
             }
             doc.finishPage(page); out=getContentResolver().openOutputStream(uri); if(out==null) throw new IOException("PDF open failed"); doc.writeTo(out); out.flush(); toast("LEDGER PDF SAVED");
         } catch(Exception e) { toast("PDF ERROR: "+e.getMessage()); } finally { try { if(out!=null) out.close(); } catch(Exception ignored){} doc.close(); }
-                            }
+    }
+
     // DATE AND AMOUNT HELPERS
     private String normalizeDate(String value) {
         if (value == null) return "";
@@ -912,7 +914,9 @@ private void showHome() {
             }
             parent.addView(line);
         }
-      // OFFLINE CUSTOMER REMINDERS
+    }
+
+    // OFFLINE CUSTOMER REMINDERS
     private void showReminderForm() {
         currentPage = "REMINDERS";
         pageBase("CUSTOMER REMINDERS");
@@ -1078,7 +1082,8 @@ private void showHome() {
                     saveReminders();
                     showReminderList();
                 }).show();
-        }
+    }
+
     // ADD / EDIT RECORD
     private void showEntry() {
         currentPage = "ENTRY";
@@ -1378,8 +1383,9 @@ private void showHome() {
             if (imm != null && getCurrentFocus() != null)
                 imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
         } catch (Exception ignored) { }
-                  }
-      // RECORD FILTERS
+    }
+
+    // RECORD FILTERS
     private ArrayList<String> getYears() {
         TreeSet<String> found = new TreeSet<>(Collections.reverseOrder());
         for (int i = 0; i < records.length(); i++) {
@@ -1492,7 +1498,6 @@ private void showHome() {
             row1.addView(edit, new LinearLayout.LayoutParams(0, dp(42), 1));
             row1.addView(del, new LinearLayout.LayoutParams(0, dp(42), 1));
             card.addView(row1);
-
             LinearLayout row2 = horizontal();
             Button photos = smallButton("VIEW PHOTOS");
             Button pdf = smallButton("OPEN PDF");
@@ -1575,9 +1580,9 @@ private void showHome() {
                     renderRecords();
                     toast("RECORD DELETED");
                 }).show();
-            }   
-}
-// REPORTS
+    }
+
+    // REPORTS
     private void showReports() {
         currentPage = "REPORTS";
         pageBase("MONTHLY / YEARLY REPORTS");
