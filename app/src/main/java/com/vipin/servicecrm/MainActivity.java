@@ -770,55 +770,120 @@ public class MainActivity extends Activity {
         JSONObject a = ledgerAccount(customerId);
         if (a == null) { showLedgerCustomers(); return; }
         currentPage = "LEDGER_DETAIL";
-        pageBase("CUSTOMER LEDGER");
-        double[] balance = ledgerBalance(customerId, ledgerTransactions.length());
-        root.addView(text(a.optString("NAME") + "  |  " + a.optString("MOBILE"), 16, navy, true));
-        LinearLayout balanceRow = horizontal();
-        LinearLayout receivableCard = vertical(); receivableCard.setGravity(Gravity.CENTER); receivableCard.setPadding(dp(5), dp(9), dp(5), dp(9));
-        receivableCard.setBackground(shape(Color.rgb(225, 242, 255), 12, Color.rgb(90, 165, 225)));
-        receivableCard.addView(text("CUSTOMER SE LENA", 11, navy, true));
-        receivableCard.addView(text(money(balance[0]), 16, navy, true));
-        LinearLayout payableCard = vertical(); payableCard.setGravity(Gravity.CENTER); payableCard.setPadding(dp(5), dp(9), dp(5), dp(9));
-        payableCard.setBackground(shape(Color.rgb(235, 250, 235), 12, Color.rgb(110, 190, 130)));
-        payableCard.addView(text("CUSTOMER KO DENA", 11, navy, true));
-        payableCard.addView(text(money(balance[1]), 16, navy, true));
-        balanceRow.addView(receivableCard, new LinearLayout.LayoutParams(0, dp(76), 1));
-        balanceRow.addView(payableCard, new LinearLayout.LayoutParams(0, dp(76), 1));
-        root.addView(balanceRow);
-        addButton(root, "+ ADD LEDGER TRANSACTION", Color.rgb(0, 125, 95), () -> showLedgerTransactionForm(customerId));
-        addButton(root, "EXPORT LEDGER EXCEL", Color.rgb(0, 105, 150), this::exportLedgerCsv);
-        addButton(root, "EXPORT LEDGER PDF", Color.rgb(105, 75, 175), this::exportLedgerPdf);
-        double runR = number(a.optString("OPENING_RECEIVABLE", "0"));
-        double runP = number(a.optString("OPENING_PAYABLE", "0"));
-        root.addView(text("OPENING RECEIVABLE: " + money(runR) + "    OPENING PAYABLE: " + money(runP), 12, ink, true));
-        ArrayList<JSONObject> sortedTransactions = getLedgerTransactionsSorted(customerId);
-        int count = 0;
-        for (JSONObject t : sortedTransactions) {
-            count++;
-            double amount = number(t.optString("AMOUNT"));
-            double[] nextBalance = applyLedgerTransaction(runR, runP, t);
-            runR = nextBalance[0];
-            runP = nextBalance[1];
-            String txnId = t.optString("ID");
-            LinearLayout card = vertical();
-            card.setPadding(dp(10), dp(9), dp(10), dp(9));
-            card.setBackground(shape(Color.WHITE, 11, Color.rgb(215,225,238)));
-            card.addView(text(displayDate(t.optString("DATE")) + "  |  " + t.optString("TYPE"), 13, navy, true));
-            card.addView(text("AMOUNT: " + money(amount), 13, ink, true));
-            card.addView(text("RECEIVABLE BALANCE: " + money(runR) + "   PAYABLE BALANCE: " + money(runP), 12, ink, true));
-            if (!t.optString("REMARKS").isEmpty()) card.addView(text("REMARKS: " + t.optString("REMARKS"), 12, ink, false));
-            LinearLayout actions = horizontal();
-            Button editTxn = smallButton("EDIT");
-            Button deleteTxn = smallButton("DELETE");
-            actions.addView(editTxn, new LinearLayout.LayoutParams(0, dp(40), 1));
-            actions.addView(deleteTxn, new LinearLayout.LayoutParams(0, dp(40), 1));
-            card.addView(actions);
-            editTxn.setOnClickListener(v -> showLedgerTransactionForm(customerId, txnId));
-            deleteTxn.setOnClickListener(v -> confirmDeleteLedgerTransaction(customerId, txnId));
-            root.addView(card);
+        pageBase("📖  CUSTOMER LEDGER");
+
+        // Customer selector, like the supplied reference screen.
+        root.addView(text("CUSTOMER NAME", 12, navy, true));
+        Spinner customerSpinner = new Spinner(this);
+        ArrayList<String> customerNames = new ArrayList<>();
+        int selectedCustomer = 0;
+        for (int i = 0; i < ledgerAccounts.length(); i++) {
+            JSONObject item = ledgerAccounts.optJSONObject(i);
+            if (item == null) continue;
+            customerNames.add(item.optString("NAME") + "  |  " + item.optString("MOBILE"));
+            if (customerId.equals(item.optString("ID"))) selectedCustomer = customerNames.size() - 1;
         }
-        if (count == 0) root.addView(text("अभी कोई लेन-देन नहीं है।", 13, ink, false));
+        customerSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, customerNames));
+        customerSpinner.setSelection(selectedCustomer);
+        root.addView(customerSpinner);
+        customerSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            boolean first = true;
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (first) { first = false; return; }
+                int seen = -1;
+                for (int j = 0; j < ledgerAccounts.length(); j++) {
+                    JSONObject item = ledgerAccounts.optJSONObject(j);
+                    if (item != null && ++seen == position) { showLedgerDetail(item.optString("ID")); return; }
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) { }
+        });
+
+        double openingR = number(a.optString("OPENING_RECEIVABLE", "0"));
+        double openingP = number(a.optString("OPENING_PAYABLE", "0"));
+        double[] balance = ledgerBalance(customerId, ledgerTransactions.length());
+        LinearLayout summary = horizontal();
+        String[] labels = {"OPENING BALANCE", "RECEIVABLE\n(CUSTOMER OWES)", "PAYABLE\n(WE OWE CUSTOMER)", "RUNNING BALANCE"};
+        double[] amounts = {openingR - openingP, balance[0], balance[1], balance[0] - balance[1]};
+        int[] backgrounds = {Color.rgb(225,242,255), Color.rgb(225,250,220), Color.rgb(255,232,232), Color.rgb(225,242,255)};
+        for (int i = 0; i < 4; i++) {
+            LinearLayout box = vertical(); box.setGravity(Gravity.CENTER); box.setPadding(dp(3), dp(8), dp(3), dp(8));
+            box.setBackground(shape(backgrounds[i], 10, Color.rgb(95,160,210)));
+            TextView label = text(labels[i], 9, navy, true); label.setGravity(Gravity.CENTER);
+            TextView amount = text(money(amounts[i]), 12, (i == 2 ? Color.rgb(180,35,35) : navy), true); amount.setGravity(Gravity.CENTER);
+            box.addView(label); box.addView(amount);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(76), 1); lp.setMargins(dp(2), dp(4), dp(2), dp(5)); summary.addView(box, lp);
+        }
+        root.addView(summary);
+
+        // Ledger statement table: debit/credit and net running balance.
+        String[] headers = {"DATE", "PARTICULARS", "DEBIT (₹)", "CREDIT (₹)", "BALANCE (₹)"};
+        int[] widths = {92, 155, 100, 100, 110};
+        LinearLayout table = vertical();
+        LinearLayout head = horizontal();
+        for (int i = 0; i < headers.length; i++) {
+            TextView cell = text(headers[i], 10, Color.WHITE, true); cell.setGravity(Gravity.CENTER); cell.setPadding(dp(3), dp(9), dp(3), dp(9));
+            cell.setBackground(shape(navy, 2, Color.WHITE));
+            head.addView(cell, new LinearLayout.LayoutParams(dp(widths[i]), -2));
+        }
+        table.addView(head);
+        double runR = openingR, runP = openingP;
+        addLedgerStatementRow(table, "OPENING", "Opening Balance", 0, 0, runR-runP, widths, true);
+        ArrayList<JSONObject> txns = getLedgerTransactionsSorted(customerId);
+        for (JSONObject t : txns) {
+            double before = runR - runP;
+            double[] next = applyLedgerTransaction(runR, runP, t);
+            runR = next[0]; runP = next[1];
+            double after = runR - runP;
+            double delta = after - before;
+            double debit = Math.max(0, delta);
+            double credit = Math.max(0, -delta);
+            String particulars = t.optString("REMARKS").trim();
+            if (particulars.isEmpty()) particulars = t.optString("TYPE");
+            addLedgerStatementRow(table, displayDate(t.optString("DATE")), particulars, debit, credit, after, widths, false);
+        }
+        HorizontalScrollView horizontal = new HorizontalScrollView(this);
+        horizontal.setHorizontalScrollBarEnabled(true); horizontal.addView(table);
+        root.addView(horizontal);
+
+        LinearLayout actions = horizontal();
+        String[] actionLabels = {"＋\nADD ENTRY", "✎\nEDIT", "▣\nDELETE", "EXCEL", "PDF"};
+        int[] actionColors = {Color.rgb(0,150,45), Color.rgb(0,75,160), Color.rgb(195,25,35), Color.rgb(0,95,145), Color.rgb(0,75,145)};
+        Runnable[] actionRun = {() -> showLedgerTransactionForm(customerId), () -> {
+            ArrayList<JSONObject> list = getLedgerTransactionsSorted(customerId);
+            if (list.isEmpty()) { toast("EDIT करने के लिए ENTRY नहीं है"); return; }
+            String[] options = new String[list.size()];
+            for (int k=0;k<list.size();k++) options[k] = displayDate(list.get(k).optString("DATE"))+"  "+list.get(k).optString("TYPE");
+            new AlertDialog.Builder(this).setTitle("EDIT ENTRY").setItems(options,(d,k)->showLedgerTransactionForm(customerId,list.get(k).optString("ID"))).show();
+        }, () -> {
+            ArrayList<JSONObject> list = getLedgerTransactionsSorted(customerId);
+            if (list.isEmpty()) { toast("DELETE करने के लिए ENTRY नहीं है"); return; }
+            String[] options = new String[list.size()];
+            for (int k=0;k<list.size();k++) options[k] = displayDate(list.get(k).optString("DATE"))+"  "+list.get(k).optString("TYPE");
+            new AlertDialog.Builder(this).setTitle("DELETE ENTRY").setItems(options,(d,k)->confirmDeleteLedgerTransaction(customerId,list.get(k).optString("ID"))).show();
+        }, this::exportLedgerCsv, this::exportLedgerPdf};
+        for (int i=0;i<actionLabels.length;i++) {
+            Button b = smallButton(actionLabels[i]); b.setTextColor(Color.WHITE); b.setTextSize(10); b.setMinHeight(dp(68)); b.setBackground(shape(actionColors[i], 12, Color.rgb(80,180,235)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(70), 1); lp.setMargins(dp(2), dp(8), dp(2), dp(4)); actions.addView(b,lp);
+            final int index=i; b.setOnClickListener(v -> actionRun[index].run());
+        }
+        root.addView(actions);
         addButton(root, "BACK TO CUSTOMER LIST", gold, this::showLedgerCustomers);
+    }
+
+    private void addLedgerStatementRow(LinearLayout table, String date, String particulars,
+            double debit, double credit, double balance, int[] widths, boolean opening) {
+        LinearLayout row = horizontal();
+        String[] values = {date, particulars, debit == 0 ? "-" : String.format(Locale.US,"%.2f",debit),
+                credit == 0 ? "-" : String.format(Locale.US,"%.2f",credit), String.format(Locale.US,"%.2f",balance)};
+        for (int i=0;i<values.length;i++) {
+            int bg = (i==4) ? Color.rgb(225,250,225) : (opening ? Color.rgb(240,247,255) : Color.WHITE);
+            TextView cell = text(values[i], 10, i==2 && debit>0 ? Color.rgb(190,30,30) : (i==3 && credit>0 ? Color.rgb(0,120,45) : navy), true);
+            cell.setGravity(i==1 ? Gravity.CENTER_VERTICAL|Gravity.LEFT : Gravity.CENTER);
+            cell.setPadding(dp(4), dp(8), dp(4), dp(8)); cell.setBackground(shape(bg, 1, Color.rgb(175,190,210)));
+            row.addView(cell, new LinearLayout.LayoutParams(dp(widths[i]), -2));
+        }
+        table.addView(row);
     }
 
     private void showLedgerTransactionForm(String customerId) {
@@ -984,25 +1049,23 @@ public class MainActivity extends Activity {
                         canvas.drawText("OPENING RECEIVABLE: " + money(runR) + "    OPENING PAYABLE: " + money(runP), left, y, paint);
                         y += 18;
                     } else {
-                        paint.setColor(navy);
-                        paint.setTypeface(Typeface.DEFAULT_BOLD);
-                        paint.setTextSize(10);
-                        canvas.drawText("VIPIN SERVICE CRM - CUSTOMER LEDGER (CONTINUED)", left, y, paint);
+                        // Continuation pages intentionally have no header or column-title row.
+                        y = 26;
+                    }
+                    if (pageNo == 1) {
+                        String[] heads = {"DATE", "TYPE", "AMOUNT", "RECEIVABLE", "PAYABLE", "REMARKS", ""};
+                        float x = left;
+                        for (int c = 0; c < 7; c++) {
+                            paint.setColor(Color.rgb(8, 35, 78));
+                            page.getCanvas().drawRect(x, y, x + widths[c], y + 20, paint);
+                            paint.setColor(Color.WHITE);
+                            paint.setTypeface(Typeface.DEFAULT_BOLD);
+                            paint.setTextSize(7);
+                            page.getCanvas().drawText(heads[c], x + 4, y + 13, paint);
+                            x += widths[c];
+                        }
                         y += 22;
                     }
-                    // Table header
-                    String[] heads = {"DATE", "TYPE", "AMOUNT", "RECEIVABLE", "PAYABLE", "REMARKS", ""};
-                    float x = left;
-                    for (int c = 0; c < 7; c++) {
-                        paint.setColor(Color.rgb(8, 35, 78));
-                        page.getCanvas().drawRect(x, y, x + widths[c], y + 20, paint);
-                        paint.setColor(Color.WHITE);
-                        paint.setTypeface(Typeface.DEFAULT_BOLD);
-                        paint.setTextSize(7);
-                        page.getCanvas().drawText(heads[c], x + 4, y + 13, paint);
-                        x += widths[c];
-                    }
-                    y += 22;
                 }
 
                 String[] values;
