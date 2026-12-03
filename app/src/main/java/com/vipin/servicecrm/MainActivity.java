@@ -339,7 +339,19 @@ public class MainActivity extends Activity {
     }
 
     long when = item.optLong("TIME", 0L);
-    if (when <= System.currentTimeMillis()) return;
+    if (when <= 0L) return;
+
+    // Deliver overdue reminders when the app is reopened after a missed alarm.
+    if (when <= System.currentTimeMillis()) {
+        Intent overdueIntent = new Intent(this, ReminderReceiver.class);
+        overdueIntent.putExtra("reminder_id", item.optLong("ID", -1L));
+        overdueIntent.putExtra("type", item.optString("TYPE"));
+        overdueIntent.putExtra("customer", item.optString("CUSTOMER"));
+        overdueIntent.putExtra("mobile", item.optString("MOBILE"));
+        overdueIntent.putExtra("details", item.optString("DETAILS"));
+        sendBroadcast(overdueIntent);
+        return;
+    }
 
     AlarmManager alarm = (AlarmManager)
             getSystemService(Context.ALARM_SERVICE);
@@ -994,8 +1006,16 @@ public class MainActivity extends Activity {
             remarks.setText(existingTransaction.optString("REMARKS"));
         }
         addButton(root, "SAVE TRANSACTION", Color.rgb(0, 130, 90), () -> {
-            double value = number(amount.getText().toString());
-            if (value <= 0 || amount.getText().toString().trim().isEmpty()) { amount.setError("VALID AMOUNT REQUIRED"); return; }
+            String amountText = amount.getText().toString().trim();
+            if (amountText.isEmpty() || !validNonNegativeMoney(amountText)) {
+                amount.setError("VALID AMOUNT REQUIRED");
+                return;
+            }
+            double value = number(amountText);
+            if (Double.isNaN(value) || Double.isInfinite(value) || value <= 0) {
+                amount.setError("AMOUNT MUST BE GREATER THAN ZERO");
+                return;
+            }
             try {
                 JSONObject t = existingTransaction == null ? new JSONObject() : existingTransaction;
                 if (existingTransaction == null) t.put("ID", String.valueOf(System.currentTimeMillis()));
@@ -1237,7 +1257,8 @@ public class MainActivity extends Activity {
             String cleaned = s.replace(",", "").replace("₹", "")
                     .replace("Rs.", "").replace("RS.", "").trim();
             if (cleaned.isEmpty()) return 0;
-            return Double.parseDouble(cleaned);
+            double parsed = Double.parseDouble(cleaned);
+            return (Double.isNaN(parsed) || Double.isInfinite(parsed)) ? 0 : parsed;
         } catch (Exception e) {
             return 0;
         }
@@ -1745,7 +1766,6 @@ private void copyReminder(JSONObject item) {
                 } else if (targetTop < safeTop) {
                     delta = targetTop - safeTop;
                 }
-
                 if (delta != 0) pageScroll.smoothScrollBy(0, delta);
                 field.requestRectangleOnScreen(
                         new Rect(0, 0, field.getWidth(), field.getHeight()), true);
@@ -1874,7 +1894,13 @@ private void copyReminder(JSONObject item) {
                 String cleaned = value.replace(",", "").replace("₹", "")
                         .replace("Rs.", "").replace("RS.", "").trim();
                 try {
-                    Double.parseDouble(cleaned);
+                    double parsed = Double.parseDouble(cleaned);
+                    if (Double.isNaN(parsed) || Double.isInfinite(parsed) || parsed < 0) {
+                        inputs[i].setError("रकम 0 या उससे अधिक होनी चाहिए");
+                        inputs[i].requestFocus();
+                        scrollToInput(inputs[i]);
+                        return false;
+                    }
                 } catch (Exception e) {
                     inputs[i].setError("केवल सही नंबर लिखें");
                     inputs[i].requestFocus();
