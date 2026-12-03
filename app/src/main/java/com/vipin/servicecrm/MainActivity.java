@@ -452,17 +452,17 @@ public class MainActivity extends Activity {
     private void dashboardTile(LinearLayout row, String label, String symbol, Runnable action) {
         LinearLayout tile = vertical();
         tile.setGravity(Gravity.CENTER);
-        tile.setPadding(dp(3), dp(4), dp(3), dp(4));
+        tile.setPadding(dp(4), dp(6), dp(4), dp(6));
         tile.setBackground(gradient(Color.rgb(10, 43, 83), Color.rgb(5, 25, 58), 17));
-        TextView icon = text(symbol, 25, Color.rgb(45, 198, 245), true);
+        TextView icon = text(symbol, 28, Color.rgb(45, 198, 245), true);
         icon.setGravity(Gravity.CENTER);
-        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(31)));
-        TextView title = text(label, 11, Color.WHITE, true);
+        tile.addView(icon, new LinearLayout.LayoutParams(-1, dp(38)));
+        TextView title = text(label, 12, Color.WHITE, true);
         title.setGravity(Gravity.CENTER);
         title.setMaxLines(2);
-        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(30)));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(72), 1);
-        p.setMargins(dp(2), dp(2), dp(2), dp(2));
+        tile.addView(title, new LinearLayout.LayoutParams(-1, dp(38)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(84), 1);
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
         row.addView(tile, p);
         tile.setOnClickListener(v -> { animatePress(tile); action.run(); });
     }
