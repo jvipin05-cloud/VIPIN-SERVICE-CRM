@@ -1497,6 +1497,8 @@ private void showReminderForm(String reminderId) {
                         (item.optLong("TIME", 0L) < System.currentTimeMillis() ? "OVERDUE" : "PENDING"));
                 card.addView(text("STATUS: " + status, 13,
                         done ? Color.rgb(0,130,75) : gold, true));
+                addButton(card, "EDIT REMINDER", Color.rgb(40, 100, 180),
+        () -> showReminderForm(id));
                 addButton(card, "COPY REMINDER", Color.rgb(45, 105, 180),
         () -> copyReminder(item));
 
