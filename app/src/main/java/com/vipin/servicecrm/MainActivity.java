@@ -330,17 +330,42 @@ public class MainActivity extends Activity {
     }
 
     private void scheduleSavedReminder(JSONObject item) {
-        if (item == null || item.optBoolean("DONE", false) || item.optBoolean("FIRED", false)) return;
-        long when = item.optLong("TIME", 0L);
-        if (when <= System.currentTimeMillis()) return;
-        AlarmManager alarm = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-        if (alarm == null) return;
-        PendingIntent pending = reminderPendingIntent(item, PendingIntent.FLAG_UPDATE_CURRENT);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
+    if (item == null
+            || item.optBoolean("DONE", false)
+            || item.optBoolean("FIRED", false)) {
+        return;
+    }
+
+    long when = item.optLong("TIME", 0L);
+    if (when <= System.currentTimeMillis()) return;
+
+    AlarmManager alarm = (AlarmManager)
+            getSystemService(Context.ALARM_SERVICE);
+
+    if (alarm == null) return;
+
+    PendingIntent pending = reminderPendingIntent(
+            item, PendingIntent.FLAG_UPDATE_CURRENT);
+
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && alarm.canScheduleExactAlarms()) {
+
+            alarm.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP, when, pending);
+
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+
+            alarm.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP, when, pending);
+
         } else {
             alarm.set(AlarmManager.RTC_WAKEUP, when, pending);
         }
+
+    } catch (SecurityException e) {
+        e.printStackTrace();
+    }
     }
 
     private void reschedulePendingReminders() {
