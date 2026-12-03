@@ -1277,57 +1277,159 @@ public class MainActivity extends Activity {
 
     // OFFLINE CUSTOMER REMINDERS
     private void showReminderForm() {
-        currentPage = "REMINDERS";
-        pageBase("CUSTOMER REMINDERS");
-        root.addView(text("REMINDER TYPE", 13, navy, true));
-        Spinner typeSpinner = new Spinner(this);
-        String[] types = {"AMC RENEWAL REMINDER", "PAYMENT / COLLECTION REMINDER", "CUSTOMER SERVICE REMINDER"};
-        typeSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
-        root.addView(typeSpinner);
+    showReminderForm("");
+}
 
-        root.addView(text("CUSTOMER NAME", 13, navy, true));
-        EditText customer = edit("ENTER CUSTOMER NAME");
-        customer.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
-        root.addView(customer);
+private void showReminderForm(String reminderId) {
+    int editIndex = reminderId.isEmpty()
+            ? -1 : findReminderIndex(reminderId);
 
-        root.addView(text("MOBILE NUMBER", 13, navy, true));
-        EditText mobile = edit("ENTER MOBILE NUMBER");
-        mobile.setInputType(3);
-        root.addView(mobile);
+    JSONObject old = editIndex >= 0
+            ? reminders.optJSONObject(editIndex) : null;
 
-        root.addView(text("REMINDER DETAILS", 13, navy, true));
-        EditText details = edit("E.G. AMC DUE / PAYMENT DUE / SERVICE VISIT");
-        details.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
-        details.setSingleLine(false);
-        details.setMinLines(2);
-        root.addView(details);
+    currentPage = "REMINDERS";
+    pageBase(old == null ? "CUSTOMER REMINDERS" : "EDIT REMINDER");
 
-        final Calendar selected = Calendar.getInstance();
-        TextView dateLabel = text("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", selected.get(Calendar.DAY_OF_MONTH), selected.get(Calendar.MONTH)+1, selected.get(Calendar.YEAR)), 15, ink, true);
-        TextView timeLabel = text("TIME: " + String.format(Locale.US, "%02d:%02d", selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE)), 15, ink, true);
-        addButton(root, "CHOOSE REMINDER DATE", navy, () -> new DatePickerDialog(this, (v, y, m, d) -> {
-            selected.set(Calendar.YEAR, y); selected.set(Calendar.MONTH, m); selected.set(Calendar.DAY_OF_MONTH, d);
-            dateLabel.setText("DATE: " + String.format(Locale.US, "%02d-%02d-%04d", d, m+1, y));
-        }, selected.get(Calendar.YEAR), selected.get(Calendar.MONTH), selected.get(Calendar.DAY_OF_MONTH)).show());
-        root.addView(dateLabel);
-        addButton(root, "CHOOSE REMINDER TIME", navy, () -> new TimePickerDialog(this, (v, h, m) -> {
-            selected.set(Calendar.HOUR_OF_DAY, h); selected.set(Calendar.MINUTE, m); selected.set(Calendar.SECOND, 0); selected.set(Calendar.MILLISECOND, 0);
-            timeLabel.setText("TIME: " + String.format(Locale.US, "%02d:%02d", h, m));
-        }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show());
-        root.addView(timeLabel);
+    root.addView(text("REMINDER TYPE", 13, navy, true));
+    Spinner typeSpinner = new Spinner(this);
 
-        addButton(root, "SAVE & SET REMINDER", Color.rgb(0,130,95), () -> {
-            String name = customer.getText().toString().trim().toUpperCase(Locale.ROOT);
-            String phone = mobile.getText().toString().trim();
-            String note = details.getText().toString().trim().toUpperCase(Locale.ROOT);
-            if (name.isEmpty()) { customer.setError("CUSTOMER NAME REQUIRED"); customer.requestFocus(); return; }
-            if (selected.getTimeInMillis() <= System.currentTimeMillis()) { toast("FUTURE DATE AND TIME SELECT करें"); return; }
-            String type = types[typeSpinner.getSelectedItemPosition()];
-            scheduleCustomerReminder(type, name, phone, note, selected.getTimeInMillis());
-        });
-        addButton(root, "VIEW SAVED REMINDERS (" + reminders.length() + ")", Color.rgb(0,105,150), this::showReminderList);
-        addButton(root, "BACK TO HOME", gold, this::showHome);
+    String[] types = {
+            "AMC RENEWAL REMINDER",
+            "PAYMENT / COLLECTION REMINDER",
+            "CUSTOMER SERVICE REMINDER"
+    };
+
+    typeSpinner.setAdapter(new ArrayAdapter<>(
+            this, android.R.layout.simple_spinner_dropdown_item, types));
+    root.addView(typeSpinner);
+
+    root.addView(text("CUSTOMER NAME", 13, navy, true));
+    EditText customer = edit("ENTER CUSTOMER NAME");
+    customer.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
+    root.addView(customer);
+
+    root.addView(text("MOBILE NUMBER", 13, navy, true));
+    EditText mobile = edit("ENTER MOBILE NUMBER");
+    mobile.setInputType(3);
+    root.addView(mobile);
+
+    root.addView(text("REMINDER DETAILS", 13, navy, true));
+    EditText details = edit("REMINDER DETAILS");
+    details.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
+    details.setSingleLine(false);
+    details.setMinLines(2);
+    root.addView(details);
+
+    Calendar selected = Calendar.getInstance();
+
+    if (old != null) {
+        customer.setText(old.optString("CUSTOMER"));
+        mobile.setText(old.optString("MOBILE"));
+        details.setText(old.optString("DETAILS"));
+
+        for (int i = 0; i < types.length; i++) {
+            if (types[i].equals(old.optString("TYPE"))) {
+                typeSpinner.setSelection(i);
+                break;
+            }
+        }
+
+        selected.setTimeInMillis(old.optLong("TIME"));
     }
+
+    TextView dateLabel = text("DATE: " +
+            new java.text.SimpleDateFormat(
+                    "dd-MM-yyyy", Locale.getDefault())
+                    .format(selected.getTime()), 15, ink, true);
+
+    TextView timeLabel = text("TIME: " +
+            new java.text.SimpleDateFormat(
+                    "HH:mm", Locale.getDefault())
+                    .format(selected.getTime()), 15, ink, true);
+
+    addButton(root, "CHOOSE REMINDER DATE", navy, () ->
+            new DatePickerDialog(this, (v, y, m, d) -> {
+                selected.set(Calendar.YEAR, y);
+                selected.set(Calendar.MONTH, m);
+                selected.set(Calendar.DAY_OF_MONTH, d);
+
+                dateLabel.setText("DATE: " +
+                        String.format(Locale.US,
+                                "%02d-%02d-%04d", d, m + 1, y));
+            }, selected.get(Calendar.YEAR),
+                    selected.get(Calendar.MONTH),
+                    selected.get(Calendar.DAY_OF_MONTH)).show());
+
+    root.addView(dateLabel);
+
+    addButton(root, "CHOOSE REMINDER TIME", navy, () ->
+            new TimePickerDialog(this, (v, h, m) -> {
+                selected.set(Calendar.HOUR_OF_DAY, h);
+                selected.set(Calendar.MINUTE, m);
+                selected.set(Calendar.SECOND, 0);
+                selected.set(Calendar.MILLISECOND, 0);
+
+                timeLabel.setText("TIME: " +
+                        String.format(Locale.US, "%02d:%02d", h, m));
+            }, selected.get(Calendar.HOUR_OF_DAY),
+                    selected.get(Calendar.MINUTE), true).show());
+
+    root.addView(timeLabel);
+
+    addButton(root, old == null
+            ? "SAVE & SET REMINDER"
+            : "UPDATE REMINDER", Color.rgb(0,130,95), () -> {
+
+        String name = customer.getText().toString()
+                .trim().toUpperCase(Locale.ROOT);
+        String phone = mobile.getText().toString().trim();
+        String note = details.getText().toString()
+                .trim().toUpperCase(Locale.ROOT);
+
+        if (name.isEmpty()) {
+            customer.setError("CUSTOMER NAME REQUIRED");
+            return;
+        }
+
+        long when = selected.getTimeInMillis();
+
+        if (when <= System.currentTimeMillis()) {
+            toast("FUTURE DATE AND TIME SELECT करें");
+            return;
+        }
+
+        String type = types[typeSpinner.getSelectedItemPosition()];
+
+        if (old == null) {
+            scheduleCustomerReminder(type, name, phone, note, when);
+        } else {
+            try {
+                cancelReminderAlarm(old);
+
+                old.put("TYPE", type);
+                old.put("CUSTOMER", name);
+                old.put("MOBILE", phone);
+                old.put("DETAILS", note);
+                old.put("TIME", when);
+                old.put("DONE", false);
+                old.put("FIRED", false);
+
+                saveReminders();
+                scheduleSavedReminder(old);
+
+                toast("REMINDER UPDATED");
+                showReminderList();
+
+            } catch (Exception e) {
+                toast("UPDATE ERROR: " + e.getMessage());
+            }
+        }
+    });
+
+    addButton(root, "VIEW SAVED REMINDERS", Color.rgb(0,105,150),
+            this::showReminderList);
+    addButton(root, "BACK TO HOME", gold, this::showHome);
+}
 
     private void scheduleCustomerReminder(String type, String customer, String mobile, String details, long when) {
         try {
