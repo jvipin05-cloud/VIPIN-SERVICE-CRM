@@ -300,8 +300,9 @@ public class MainActivity extends Activity {
     }
 
     private void saveReminders() {
-        getSharedPreferences(PREF, MODE_PRIVATE).edit()
-                .putString(REMINDERS, reminders.toString()).apply();
+    getSharedPreferences(PREF, MODE_PRIVATE).edit()
+            .putString(REMINDERS, reminders.toString())
+            .commit();
     }
 
     private int findReminderIndex(String id) {
