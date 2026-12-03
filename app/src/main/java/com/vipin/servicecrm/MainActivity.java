@@ -693,10 +693,19 @@ public class MainActivity extends Activity {
         if (t == null) return new double[]{receivable, payable};
         double amount = number(t.optString("AMOUNT"));
         String type = t.optString("TYPE");
-        if ("ADD RECEIVABLE".equals(type)) receivable += amount;
-        else if ("ADVANCE RECEIVED".equals(type) || "PAYMENT RECEIVED".equals(type)) receivable -= amount;
-        else if ("ADD PAYABLE".equals(type)) payable += amount;
-        else if ("PAYMENT PAID".equals(type)) payable -= amount;
+        // Receivable: customer owes the company. Payable: company owes the customer.
+        if ("ADD RECEIVABLE".equals(type)) {
+            receivable += amount;
+        } else if ("PAYMENT RECEIVED".equals(type)) {
+            receivable -= amount;
+        } else if ("ADVANCE RECEIVED".equals(type) || "ADD PAYABLE".equals(type)) {
+            // An advance held by the company is a liability until it is adjusted/refunded.
+            payable += amount;
+        } else if ("PAYMENT PAID".equals(type)
+                || "PAYMENT / REFUND PAID".equals(type)
+                || "ADVANCE ADJUSTED".equals(type)) {
+            payable -= amount;
+        }
         return new double[]{receivable, payable};
     }
 
@@ -792,7 +801,11 @@ public class MainActivity extends Activity {
         root.addView(panel);
         addButton(root, "💾  SAVE CUSTOMER", Color.rgb(0, 135, 85), () -> {
             if (name.getText().toString().trim().isEmpty()) { name.setError("CUSTOMER NAME REQUIRED"); return; }
-            if ((!recv.getText().toString().trim().isEmpty() && number(recv.getText().toString()) < 0) || (!pay.getText().toString().trim().isEmpty() && number(pay.getText().toString()) < 0)) { toast("Opening balance सही भरें"); return; }
+            if (!validNonNegativeMoney(recv.getText().toString())
+                    || !validNonNegativeMoney(pay.getText().toString())) {
+                toast("Opening balance में केवल 0 या उससे बड़ी सही रकम भरें");
+                return;
+            }
             try {
                 JSONObject a = new JSONObject();
                 a.put("ID", String.valueOf(System.currentTimeMillis()));
@@ -956,7 +969,7 @@ public class MainActivity extends Activity {
         currentPage = "LEDGER_TXN";
         pageBase(existingTransaction == null ? "NEW LEDGER TRANSACTION" : "EDIT LEDGER TRANSACTION");
         Spinner type = new Spinner(this);
-        String[] types = {"ADD RECEIVABLE", "ADVANCE RECEIVED", "PAYMENT RECEIVED", "ADD PAYABLE", "PAYMENT PAID"};
+        String[] types = {"ADD RECEIVABLE", "PAYMENT RECEIVED", "ADVANCE RECEIVED", "ADD PAYABLE", "PAYMENT / REFUND PAID", "ADVANCE ADJUSTED", "PAYMENT PAID"};
         type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, types));
         EditText amount = edit("AMOUNT"); amount.setInputType(8194);
         EditText remarks = edit("REMARKS"); remarks.setFilters(new InputFilter[]{new InputFilter.AllCaps()}); remarks.setSingleLine(false); remarks.setMinLines(2);
@@ -1071,7 +1084,7 @@ public class MainActivity extends Activity {
 
         try {
             ArrayList<JSONObject> txns = getLedgerTransactionsSorted(activeLedgerCustomerId);
-            // Each page has a small first-page header; continuation pages only show page number.
+            // Customer title appears on page one; table column labels repeat on continuation pages.
             for (int rowIndex = -1; rowIndex < txns.size(); rowIndex++) {
                 JSONObject t = rowIndex < 0 ? null : txns.get(rowIndex);
                 if (page == null || y > pageHeight - bottom - 32) {
@@ -1100,23 +1113,22 @@ public class MainActivity extends Activity {
                         canvas.drawText("OPENING RECEIVABLE: " + money(runR) + "    OPENING PAYABLE: " + money(runP), left, y, paint);
                         y += 18;
                     } else {
-                        // Continuation pages intentionally have no header or column-title row.
+                        // Keep continuation pages compact; table column labels are drawn below.
                         y = 26;
                     }
-                    if (pageNo == 1) {
-                        String[] heads = {"DATE", "TYPE", "AMOUNT", "RECEIVABLE", "PAYABLE", "REMARKS"};
-                        float x = left;
-                        for (int c = 0; c < 6; c++) {
-                            paint.setColor(Color.rgb(8, 35, 78));
-                            page.getCanvas().drawRect(x, y, x + widths[c], y + 20, paint);
-                            paint.setColor(Color.WHITE);
-                            paint.setTypeface(Typeface.DEFAULT_BOLD);
-                            paint.setTextSize(7);
-                            page.getCanvas().drawText(heads[c], x + 4, y + 13, paint);
-                            x += widths[c];
-                        }
-                        y += 22;
+                    // Repeat table headings on every page so continuation rows remain readable.
+                    String[] heads = {"DATE", "TYPE", "AMOUNT", "RECEIVABLE", "PAYABLE", "REMARKS"};
+                    float x = left;
+                    for (int c = 0; c < 6; c++) {
+                        paint.setColor(Color.rgb(8, 35, 78));
+                        page.getCanvas().drawRect(x, y, x + widths[c], y + 20, paint);
+                        paint.setColor(Color.WHITE);
+                        paint.setTypeface(Typeface.DEFAULT_BOLD);
+                        paint.setTextSize(7);
+                        page.getCanvas().drawText(heads[c], x + 4, y + 13, paint);
+                        x += widths[c];
                     }
+                    y += 22;
                 }
 
                 String[] values;
@@ -1233,6 +1245,18 @@ public class MainActivity extends Activity {
 
     private String money(double value) {
         return String.format(Locale.US, "₹ %.2f", value);
+    }
+
+    private boolean validNonNegativeMoney(String value) {
+        if (value == null || value.trim().isEmpty()) return true;
+        try {
+            String cleaned = value.replace(",", "").replace("₹", "")
+                    .replace("Rs.", "").replace("RS.", "").trim();
+            double parsed = Double.parseDouble(cleaned);
+            return !Double.isNaN(parsed) && !Double.isInfinite(parsed) && parsed >= 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private double[] calculateTotals(String month, String year) {
@@ -2410,6 +2434,7 @@ private void copyReminder(JSONObject item) {
                             wrapPdfText(paint, values[c], widths[c] - 5f).size());
                 }
                 // One bill is always one table row; long text wraps inside its cells.
+                maxLines = Math.min(maxLines, 7);
                 float rowHeight = Math.max(23f, 8f + maxLines * 7.2f);
                 if (y[0] + rowHeight > pageHeight - bottom) {
                     finishPage.run();
