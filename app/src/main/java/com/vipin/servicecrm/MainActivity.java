@@ -1395,6 +1395,8 @@ public class MainActivity extends Activity {
                         (item.optLong("TIME", 0L) < System.currentTimeMillis() ? "OVERDUE" : "PENDING"));
                 card.addView(text("STATUS: " + status, 13,
                         done ? Color.rgb(0,130,75) : gold, true));
+                addButton(card, "COPY REMINDER", Color.rgb(45, 105, 180),
+        () -> copyReminder(item));
 
                 if (!done) {
                     addButton(card, "MARK COMPLETE", Color.rgb(0,130,85), () -> completeReminder(id));
@@ -1406,7 +1408,28 @@ public class MainActivity extends Activity {
         addButton(root, "＋ NEW REMINDER", Color.rgb(0,105,150), this::showReminderForm);
         addButton(root, "BACK TO HOME", gold, this::showHome);
     }
+private void copyReminder(JSONObject item) {
+    if (item == null) return;
 
+    String copyText =
+            "VIPIN SERVICE CRM REMINDER\n"
+            + "TYPE: " + item.optString("TYPE") + "\n"
+            + "CUSTOMER: " + item.optString("CUSTOMER") + "\n"
+            + "MOBILE: " + item.optString("MOBILE") + "\n"
+            + "DETAILS: " + item.optString("DETAILS") + "\n"
+            + "DATE: " + new java.text.SimpleDateFormat(
+                    "dd-MM-yyyy hh:mm a", Locale.getDefault())
+                    .format(new java.util.Date(item.optLong("TIME", 0L)));
+
+    ClipboardManager clipboard =
+            (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+
+    if (clipboard != null) {
+        clipboard.setPrimaryClip(
+                ClipData.newPlainText("REMINDER", copyText));
+        toast("REMINDER COPIED");
+    }
+}
     private void completeReminder(String id) {
         int index = findReminderIndex(id);
         if (index < 0) return;
