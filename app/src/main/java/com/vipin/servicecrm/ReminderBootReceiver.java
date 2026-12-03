@@ -17,14 +17,14 @@ public class ReminderBootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-
         if (intent == null) return;
 
         String action = intent.getAction();
 
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(action) &&
-                !"android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
-                        .equals(action)) {
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action)
+                && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                && !"android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+                .equals(action)) {
             return;
         }
 
@@ -32,11 +32,9 @@ public class ReminderBootReceiver extends BroadcastReceiver {
     }
 
     public static void rescheduleAll(Context context) {
-
         try {
             JSONArray array = new JSONArray(
-                    context.getSharedPreferences(
-                            PREF, Context.MODE_PRIVATE)
+                    context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
                             .getString(REMINDERS, "[]"));
 
             AlarmManager alarm = (AlarmManager)
@@ -47,12 +45,11 @@ public class ReminderBootReceiver extends BroadcastReceiver {
             long now = System.currentTimeMillis();
 
             for (int i = 0; i < array.length(); i++) {
-
                 JSONObject item = array.optJSONObject(i);
                 if (item == null) continue;
 
-                if (item.optBoolean("DONE", false) ||
-                        item.optBoolean("FIRED", false)) {
+                if (item.optBoolean("DONE", false)
+                        || item.optBoolean("FIRED", false)) {
                     continue;
                 }
 
@@ -76,37 +73,25 @@ public class ReminderBootReceiver extends BroadcastReceiver {
                         context,
                         requestCode,
                         reminderIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT |
-                                PendingIntent.FLAG_IMMUTABLE);
+                        PendingIntent.FLAG_UPDATE_CURRENT
+                                | PendingIntent.FLAG_IMMUTABLE);
 
                 try {
                     if (when <= now) {
-
-                        // Fire overdue reminder through its receiver.
                         alarm.cancel(pending);
                         context.sendBroadcast(reminderIntent);
 
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                             && alarm.canScheduleExactAlarms()) {
-
                         alarm.setExactAndAllowWhileIdle(
-                                AlarmManager.RTC_WAKEUP,
-                                when,
-                                pending);
+                                AlarmManager.RTC_WAKEUP, when, pending);
 
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-
                         alarm.setAndAllowWhileIdle(
-                                AlarmManager.RTC_WAKEUP,
-                                when,
-                                pending);
+                                AlarmManager.RTC_WAKEUP, when, pending);
 
                     } else {
-
-                        alarm.set(
-                                AlarmManager.RTC_WAKEUP,
-                                when,
-                                pending);
+                        alarm.set(AlarmManager.RTC_WAKEUP, when, pending);
                     }
 
                 } catch (SecurityException e) {
