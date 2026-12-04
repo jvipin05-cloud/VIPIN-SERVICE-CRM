@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
     private static final String LEDGER_ACCOUNTS = "ledger_accounts";
     private static final String LEDGER_TRANSACTIONS = "ledger_transactions";
     private static final String EXPORT_URI = "crm_export_uri";
-    private static final int REQ_PHOTO = 701, REQ_EXPORT = 702, REQ_PDF = 703, REQ_REPORT_PDF = 704, REQ_LEDGER_CSV = 705, REQ_LEDGER_PDF = 706;
+    private static final int REQ_PHOTO = 701, REQ_EXPORT = 702, REQ_PDF = 703, REQ_REPORT_PDF = 704, REQ_LEDGER_CSV = 705, REQ_LEDGER_PDF = 706, REQ_CAMERA_PHOTO = 707, REQ_SAVE_PHOTO = 708, REQ_SAVE_PDF = 709;
 
     private final String[] FIELDS = {
         "DATE", "AMC BILL NUMBER", "COLLECTION BILL NUMBER", "PRODUCT NAME",
