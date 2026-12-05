@@ -644,7 +644,7 @@ public class MainActivity extends Activity {
             }
             reportContent.addView(line);
         }
-        TextView net = text("NET TOTAL AMOUNT     " + money(totals[5] + totals[4]), 13, navy, true);
+        TextView net = text("NET TOTAL AMOUNT     " + money(totals[5]), 13, navy, true);
         net.setGravity(Gravity.CENTER);
         net.setPadding(dp(6), dp(5), dp(6), dp(5));
         net.setBackground(shape(Color.rgb(255, 238, 170), 10, Color.rgb(235, 190, 55)));
@@ -749,7 +749,11 @@ public class MainActivity extends Activity {
                 if (a == null) continue;
                 String oldMobile = a.optString("MOBILE").trim();
                 String oldName = a.optString("NAME").trim().toUpperCase(Locale.ROOT);
-                if ((!mobile.isEmpty() && mobile.equals(oldMobile)) || name.equals(oldName)) {
+                // Prefer mobile as the customer identity; use name only if one side has no mobile.
+                boolean sameMobile = !mobile.isEmpty() && mobile.equals(oldMobile);
+                boolean nameFallback = (mobile.isEmpty() || oldMobile.isEmpty())
+                        && name.equals(oldName);
+                if (sameMobile || nameFallback) {
                     exists = true;
                     break;
                 }
@@ -1083,128 +1087,186 @@ public class MainActivity extends Activity {
 
     private void exportLedgerPdf() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/pdf");
-        i.putExtra(Intent.EXTRA_TITLE, "VIPIN_CUSTOMER_LEDGER.pdf"); startActivityForResult(i, REQ_LEDGER_PDF);
+        i.putExtra(Intent.EXTRA_TITLE, "CUSTOMER_LEDGER_UP_TO_CURRENT_DATE.pdf"); startActivityForResult(i, REQ_LEDGER_PDF);
     }
 
     private void writeLedgerPdf(Uri uri) {
-        PdfDocument doc = new PdfDocument();
-        OutputStream out = null;
-        final int pageWidth = 842, pageHeight = 595;
-        final int left = 24, right = 24, bottom = 28;
-        final float[] widths = {85f, 115f, 105f, 90f, 105f, 260f};
+        PdfDocument document = new PdfDocument();
+        OutputStream output = null;
+        final int pageWidth = 842;
+        final int pageHeight = 595;
+        final float left = 24f;
+        final float right = 24f;
+        final float bottom = 30f;
+        final float[] widths = {78f, 250f, 145f, 145f, 176f};
+        final String[] headers = {
+                "DATE", "PARTICULARS", "DEBIT", "CREDIT", "BALANCE"
+        };
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         PdfDocument.Page page = null;
         int pageNo = 0;
-        int y = 0;
+        float y = 0f;
         JSONObject account = ledgerAccount(activeLedgerCustomerId);
-        String customerName = account == null ? "" : account.optString("NAME");
-        String mobile = account == null ? "" : account.optString("MOBILE");
-        double runR = account == null ? 0 : number(account.optString("OPENING_RECEIVABLE", "0"));
-        double runP = account == null ? 0 : number(account.optString("OPENING_PAYABLE", "0"));
+        double receivable = account == null ? 0
+                : number(account.optString("OPENING_RECEIVABLE", "0"));
+        double payable = account == null ? 0
+                : number(account.optString("OPENING_PAYABLE", "0"));
+        double openingBalance = receivable - payable;
+        double totalDebit = 0;
+        double totalCredit = 0;
 
         try {
-            ArrayList<JSONObject> txns = getLedgerTransactionsSorted(activeLedgerCustomerId);
-            // Customer title appears on page one; table column labels repeat on continuation pages.
-            for (int rowIndex = -1; rowIndex < txns.size(); rowIndex++) {
-                JSONObject t = rowIndex < 0 ? null : txns.get(rowIndex);
-                if (page == null || y > pageHeight - bottom - 32) {
+            ArrayList<JSONObject> transactions =
+                    getLedgerTransactionsSorted(activeLedgerCustomerId);
+
+            for (int rowIndex = -1; rowIndex < transactions.size(); rowIndex++) {
+                JSONObject transaction = rowIndex < 0 ? null : transactions.get(rowIndex);
+                String[] values;
+                if (transaction == null) {
+                    values = new String[]{"", "OPENING BALANCE", "", "",
+                            money(openingBalance)};
+                } else {
+                    double oldBalance = receivable - payable;
+                    double[] next = applyLedgerTransaction(receivable, payable, transaction);
+                    receivable = next[0];
+                    payable = next[1];
+                    double newBalance = receivable - payable;
+                    double change = newBalance - oldBalance;
+                    String debit = change > 0.000001 ? money(change) : "";
+                    String credit = change < -0.000001 ? money(-change) : "";
+                    if (change > 0.000001) totalDebit += change;
+                    if (change < -0.000001) totalCredit += -change;
+                    String particulars = transaction.optString("TYPE", "TRANSACTION");
+                    String remarks = transaction.optString("REMARKS", "").trim();
+                    if (!remarks.isEmpty()) particulars += " - " + remarks;
+                    values = new String[]{displayDate(transaction.optString("DATE")),
+                            particulars, debit, credit, money(newBalance)};
+                }
+
+                paint.setTypeface(Typeface.DEFAULT);
+                paint.setTextSize(8f);
+                int maxLines = 1;
+                for (int c = 0; c < values.length; c++) {
+                    maxLines = Math.max(maxLines,
+                            wrapPdfText(paint, values[c], widths[c] - 10f).size());
+                }
+                float rowHeight = Math.max(25f, 9f + maxLines * 9f);
+
+                if (page == null || y + rowHeight > pageHeight - bottom - 20f) {
                     if (page != null) {
                         paint.setColor(navy);
                         paint.setTypeface(Typeface.DEFAULT_BOLD);
-                        paint.setTextSize(8);
-                        page.getCanvas().drawText("PAGE " + pageNo, pageWidth - right - 45, pageHeight - 12, paint);
-                        doc.finishPage(page);
+                        paint.setTextSize(8f);
+                        page.getCanvas().drawText("PAGE " + pageNo,
+                                pageWidth - right - 48f, pageHeight - 12f, paint);
+                        document.finishPage(page);
                     }
                     pageNo++;
-                    page = doc.startPage(new PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNo).create());
+                    page = document.startPage(new PdfDocument.PageInfo.Builder(
+                            pageWidth, pageHeight, pageNo).create());
                     Canvas canvas = page.getCanvas();
                     canvas.drawColor(Color.WHITE);
-                    y = 26;
-                    if (pageNo == 1) {
-                        paint.setColor(navy);
-                        paint.setTypeface(Typeface.DEFAULT_BOLD);
-                        paint.setTextSize(13);
-                        canvas.drawText("VIPIN SERVICE CRM - CUSTOMER LEDGER", left, y, paint);
-                        y += 18;
-                        paint.setTypeface(Typeface.DEFAULT);
-                        paint.setTextSize(9);
-                        canvas.drawText("CUSTOMER: " + customerName + "    MOBILE: " + mobile, left, y, paint);
-                        y += 17;
-                        canvas.drawText("OPENING RECEIVABLE: " + money(runR) + "    OPENING PAYABLE: " + money(runP), left, y, paint);
-                        y += 18;
-                    } else {
-                        // Keep continuation pages compact; table column labels are drawn below.
-                        y = 26;
-                    }
-                    // Repeat table headings on every page so continuation rows remain readable.
-                    String[] heads = {"DATE", "TYPE", "AMOUNT", "RECEIVABLE", "PAYABLE", "REMARKS"};
+                    y = 26f;
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(navy);
+                    paint.setTypeface(Typeface.DEFAULT_BOLD);
+                    paint.setTextSize(12f);
+                    canvas.drawText("Ledger up to current date", left, y, paint);
+                    y += 18f;
                     float x = left;
-                    for (int c = 0; c < 6; c++) {
-                        paint.setColor(Color.rgb(8, 35, 78));
-                        page.getCanvas().drawRect(x, y, x + widths[c], y + 20, paint);
+                    for (int c = 0; c < headers.length; c++) {
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setColor(navy);
+                        canvas.drawRect(x, y, x + widths[c], y + 25f, paint);
                         paint.setColor(Color.WHITE);
                         paint.setTypeface(Typeface.DEFAULT_BOLD);
-                        paint.setTextSize(7);
-                        page.getCanvas().drawText(heads[c], x + 4, y + 13, paint);
+                        paint.setTextSize(8f);
+                        ArrayList<String> headerLines = wrapPdfText(
+                                paint, headers[c], widths[c] - 8f);
+                        float base = y + 15f;
+                        for (String line : headerLines) {
+                            canvas.drawText(line, x + 4f, base, paint);
+                            base += 8f;
+                        }
                         x += widths[c];
                     }
-                    y += 22;
+                    y += 25f;
                 }
 
-                String[] values;
-                if (t == null) {
-                    values = new String[]{"OPENING", "BALANCE", "—", money(runR), money(runP), "Opening balance"};
-                } else {
-                    double[] next = applyLedgerTransaction(runR, runP, t);
-                    runR = next[0];
-                    runP = next[1];
-                    values = new String[]{displayDate(t.optString("DATE")), t.optString("TYPE"),
-                            money(number(t.optString("AMOUNT"))), money(runR), money(runP),
-                            t.optString("REMARKS")};
-                }
+                Canvas canvas = page.getCanvas();
                 float x = left;
-                for (int c = 0; c < 6; c++) {
-                    paint.setColor((rowIndex % 2 == 0) ? Color.rgb(235, 244, 255) : Color.WHITE);
-                    page.getCanvas().drawRect(x, y, x + widths[c], y + 24, paint);
+                for (int c = 0; c < values.length; c++) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(rowIndex % 2 == 0
+                            ? Color.rgb(235, 244, 255) : Color.WHITE);
+                    canvas.drawRect(x, y, x + widths[c], y + rowHeight, paint);
                     paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(0.5f);
-                    paint.setColor(Color.rgb(175, 190, 210));
-                    page.getCanvas().drawRect(x, y, x + widths[c], y + 24, paint);
+                    paint.setStrokeWidth(0.55f);
+                    paint.setColor(Color.rgb(165, 185, 210));
+                    canvas.drawRect(x, y, x + widths[c], y + rowHeight, paint);
                     paint.setStyle(Paint.Style.FILL);
                     paint.setColor(Color.DKGRAY);
                     paint.setTypeface(Typeface.DEFAULT);
-                    paint.setTextSize(7);
-                    String value = values[c] == null ? "" : values[c].replace('\n', ' ');
-                    while (paint.measureText(value) > widths[c] - 8 && value.length() > 3) {
-                        value = value.substring(0, value.length() - 2);
+                    paint.setTextSize(8f);
+                    ArrayList<String> lines = wrapPdfText(
+                            paint, values[c], widths[c] - 10f);
+                    float baseline = y + 12f;
+                    for (String line : lines) {
+                        if (baseline > y + rowHeight - 3f) break;
+                        canvas.drawText(line, x + 5f, baseline, paint);
+                        baseline += 9f;
                     }
-                    page.getCanvas().drawText(value, x + 4, y + 15, paint);
                     x += widths[c];
                 }
-                y += 25;
+                y += rowHeight;
             }
 
-            if (page != null) {
-                paint.setColor(navy);
-                paint.setTypeface(Typeface.DEFAULT_BOLD);
-                paint.setTextSize(8);
-                page.getCanvas().drawText("PAGE " + pageNo, pageWidth - right - 45, pageHeight - 12, paint);
-                doc.finishPage(page);
-                page = null;
+            if (page == null || y + 65f > pageHeight - bottom) {
+                if (page != null) {
+                    paint.setColor(navy);
+                    paint.setTypeface(Typeface.DEFAULT_BOLD);
+                    paint.setTextSize(8f);
+                    page.getCanvas().drawText("PAGE " + pageNo,
+                            pageWidth - right - 48f, pageHeight - 12f, paint);
+                    document.finishPage(page);
+                    page = null;
+                }
+                pageNo++;
+                page = document.startPage(new PdfDocument.PageInfo.Builder(
+                        pageWidth, pageHeight, pageNo).create());
+                page.getCanvas().drawColor(Color.WHITE);
+                y = 35f;
             }
-            out = getContentResolver().openOutputStream(uri);
-            if (out == null) throw new IOException("PDF open failed");
-            doc.writeTo(out);
-            out.flush();
+
+            Canvas summary = page.getCanvas();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(navy);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(9f);
+            summary.drawText("TOTAL DEBIT : " + money(totalDebit), left, y + 14f, paint);
+            summary.drawText("TOTAL CREDIT : " + money(totalCredit), left + 230f, y + 14f, paint);
+            summary.drawText("CLOSING BALANCE : " + money(receivable - payable),
+                    left + 470f, y + 14f, paint);
+
+            paint.setTextSize(8f);
+            summary.drawText("PAGE " + pageNo, pageWidth - right - 48f,
+                    pageHeight - 12f, paint);
+            document.finishPage(page);
+            page = null;
+
+            output = getContentResolver().openOutputStream(uri, "wt");
+            if (output == null) throw new IOException("PDF open failed");
+            document.writeTo(output);
+            output.flush();
             toast("LEDGER PDF SAVED");
         } catch (Exception e) {
-            if (page != null) {
-                try { doc.finishPage(page); } catch (Exception ignored) { }
-            }
             toast("PDF ERROR: " + e.getMessage());
         } finally {
-            try { if (out != null) out.close(); } catch (Exception ignored) { }
-            doc.close();
+            try { if (output != null) output.close(); } catch (Exception ignored) { }
+            if (page != null) {
+                try { document.finishPage(page); } catch (Exception ignored) { }
+            }
+            document.close();
         }
     }
 
@@ -2110,7 +2172,7 @@ private void copyReminder(JSONObject item) {
             p.topMargin = dp(3);
             parent.addView(t, p);
         }
-        TextView netTotal = text("NET TOTAL AMOUNT : " + money(totals[5] + totals[4]), 15, navy, true);
+        TextView netTotal = text("NET TOTAL AMOUNT : " + money(totals[5]), 15, navy, true);
         netTotal.setPadding(dp(10), dp(9), dp(10), dp(9));
         netTotal.setBackground(shape(Color.rgb(255, 238, 170), 8, Color.rgb(235, 190, 55)));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
@@ -2250,265 +2312,6 @@ private void copyReminder(JSONObject item) {
     }
 
     // OFFLINE PDF EXPORT
-    private void exportMonthlyPDF() {
-        if (monthSpinner != null && monthSpinner.getSelectedItem() != null)
-            selectedReportMonth = monthSpinner.getSelectedItem().toString();
-        if (yearSpinner != null && yearSpinner.getSelectedItem() != null)
-            selectedReportYear = yearSpinner.getSelectedItem().toString();
-
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/pdf");
-        intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_REPORT_"
-                + selectedReportYear.replace(" ", "_") + "_"
-                + selectedReportMonth.replace(" ", "_") + ".pdf");
-        startActivityForResult(intent, REQ_REPORT_PDF);
-    }
-
-    private ArrayList<String> wrapPdfText(Paint paint, String value, float maxWidth) {
-        ArrayList<String> lines = new ArrayList<>();
-        String textValue = value == null ? "" : value.replace('\n', ' ').trim();
-        if (textValue.isEmpty()) { lines.add(""); return lines; }
-        StringBuilder line = new StringBuilder();
-        String[] words = textValue.split("\\s+");
-        for (String word : words) {
-            if (paint.measureText(word) > maxWidth) {
-                if (line.length() > 0) { lines.add(line.toString()); line.setLength(0); }
-                StringBuilder part = new StringBuilder();
-                for (int i = 0; i < word.length(); i++) {
-                    char ch = word.charAt(i);
-                    if (part.length() > 0 && paint.measureText(part.toString() + ch) > maxWidth) {
-                        lines.add(part.toString());
-                        part.setLength(0);
-                    }
-                    part.append(ch);
-                }
-                if (part.length() > 0) line.append(part);
-            } else {
-                String candidate = line.length() == 0 ? word : line + " " + word;
-                if (line.length() > 0 && paint.measureText(candidate) > maxWidth) {
-                    lines.add(line.toString());
-                    line.setLength(0);
-                    line.append(word);
-                } else {
-                    if (line.length() > 0) line.append(' ');
-                    line.append(word);
-                }
-            }
-        }
-        if (line.length() > 0) lines.add(line.toString());
-        if (lines.isEmpty()) lines.add("");
-        return lines;
-    }
-
-    private void drawPdfCell(Canvas canvas, Paint paint, float x, float y, float width,
-                             float height, String label, String value, int fill) {
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(fill);
-        canvas.drawRect(x, y, x + width, y + height, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(0.55f);
-        paint.setColor(Color.rgb(170, 185, 205));
-        canvas.drawRect(x, y, x + width, y + height, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.rgb(45, 65, 95));
-        paint.setTypeface(Typeface.DEFAULT_BOLD);
-        paint.setTextSize(6.2f);
-        canvas.drawText(label, x + 4, y + 8, paint);
-        paint.setColor(Color.BLACK);
-        paint.setTypeface(Typeface.DEFAULT);
-        paint.setTextSize(7.4f);
-        ArrayList<String> lines = wrapPdfText(paint, value, width - 8);
-        float baseline = y + 17;
-        for (String line : lines) {
-            canvas.drawText(line, x + 4, baseline, paint);
-            baseline += 8.2f;
-        }
-    }
-
-    private void writeMonthlyPDF(Uri uri) {
-        PdfDocument document = new PdfDocument();
-        OutputStream output = null;
-
-        // A3 landscape gives enough room for the complete bill columns on one row.
-        final int pageWidth = 1191, pageHeight = 842;
-        final float left = 18f, right = 18f, bottom = 30f;
-        final float[] widths = {
-                54f, 68f, 68f, 72f, 42f, 48f, 76f, 58f,
-                82f, 66f, 58f, 58f, 58f, 58f, 58f, 170f
-        };
-        final String[] headers = {
-                "DATE", "AMC BILL NO.", "COLLECTION BILL NO.", "PRODUCT NAME",
-                "AMC", "COLLECTION", "CUSTOMER NAME", "MOBILE",
-                "ADDRESS", "SPARE PARTS", "TOTAL AMOUNT", "SPARE AMOUNT",
-                "WARRANTY AMOUNT", "NET AMOUNT", "PAYMENT MODE", "REMARKS"
-        };
-
-        final int navyPdf = Color.rgb(8, 35, 78);
-        final int paleBlue = Color.rgb(235, 244, 255);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final PdfDocument.Page[] page = {null};
-        final int[] pageNo = {0};
-        final float[] y = {0f};
-
-        Runnable finishPage = () -> {
-            if (page[0] == null) return;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setTypeface(Typeface.DEFAULT_BOLD);
-            paint.setTextSize(8f);
-            paint.setColor(navyPdf);
-            page[0].getCanvas().drawText("PAGE " + pageNo[0],
-                    pageWidth - right - 48, pageHeight - 12, paint);
-            document.finishPage(page[0]);
-            page[0] = null;
-        };
-
-        Runnable startPage = () -> {
-            PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(
-                    pageWidth, pageHeight, ++pageNo[0]).create();
-            page[0] = document.startPage(info);
-            Canvas canvas = page[0].getCanvas();
-            canvas.drawColor(Color.WHITE);
-            if (pageNo[0] == 1) {
-                paint.setColor(navyPdf);
-                paint.setTypeface(Typeface.DEFAULT_BOLD);
-                paint.setTextSize(16f);
-                canvas.drawText("VIPIN SERVICE CRM", left, 24, paint);
-                paint.setTypeface(Typeface.DEFAULT);
-                paint.setTextSize(9f);
-                canvas.drawText("OFFLINE MANAGEMENT SERVICE CENTER", left, 39, paint);
-                paint.setTypeface(Typeface.DEFAULT_BOLD);
-                paint.setTextSize(12f);
-                canvas.drawText("MONTHLY / YEARLY SERVICE REPORT", 430, 24, paint);
-                paint.setTextSize(9f);
-                canvas.drawText("PERIOD: " + selectedReportMonth + " / "
-                        + selectedReportYear, 900, 24, paint);
-                paint.setColor(Color.rgb(75, 130, 190));
-                paint.setStrokeWidth(1f);
-                canvas.drawLine(left, 48, pageWidth - right, 48, paint);
-                y[0] = 58f;
-
-                // Column headings are printed on the first page only.
-                float x = left;
-                for (int c = 0; c < headers.length; c++) {
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(navyPdf);
-                    canvas.drawRect(x, y[0], x + widths[c], y[0] + 24f, paint);
-                    paint.setColor(Color.WHITE);
-                    paint.setTypeface(Typeface.DEFAULT_BOLD);
-                    paint.setTextSize(6.2f);
-                    ArrayList<String> lines = wrapPdfText(paint, headers[c], widths[c] - 5f);
-                    float base = y[0] + 9f;
-                    for (String line : lines) {
-                        if (base > y[0] + 21f) break;
-                        canvas.drawText(line, x + 2.5f, base, paint);
-                        base += 7f;
-                    }
-                    x += widths[c];
-                }
-                y[0] += 25f;
-            } else {
-                // Continuation pages intentionally have no repeated header or column headings.
-                y[0] = 24f;
-            }
-        };
-
-        try {
-            String monthArg = "ALL MONTHS".equals(selectedReportMonth)
-                    ? "ALL" : selectedReportMonth;
-            String yearArg = "ALL YEARS".equals(selectedReportYear)
-                    ? "ALL" : selectedReportYear;
-            double[] totals = calculateTotals(monthArg, yearArg);
-
-            ArrayList<JSONObject> selected = new ArrayList<>();
-            for (int i = 0; i < records.length(); i++) {
-                JSONObject r = records.optJSONObject(i);
-                if (r != null && matchesDate(r.optString("DATE"),
-                        selectedReportMonth, selectedReportYear)) {
-                    selected.add(r);
-                }
-            }
-
-            startPage.run();
-
-            for (int recordIndex = 0; recordIndex < selected.size(); recordIndex++) {
-                JSONObject r = selected.get(recordIndex);
-                String[] values = {
-                        displayDate(r.optString("DATE")),
-                        r.optString("AMC BILL NUMBER"),
-                        r.optString("COLLECTION BILL NUMBER"),
-                        r.optString("PRODUCT NAME"),
-                        money(number(readMoneyField(r, "AMC"))),
-                        money(number(readMoneyField(r, "COLLECTION"))),
-                        r.optString("CUSTOMER NAME"),
-                        r.optString("MOBILE NUMBER"),
-                        r.optString("ADDRESS"),
-                        r.optString("SPARE PARTS"),
-                        money(number(readMoneyField(r, "TOTAL AMOUNT"))),
-                        money(number(readMoneyField(r, "SPARE AMOUNT"))),
-                        money(number(readMoneyField(r, "WARRANTY AMOUNT"))),
-                        money(number(readMoneyField(r, "NET AMOUNT"))),
-                        r.optString("PAYMENT MODE"),
-                        r.optString("REMARKS")
-                };
-
-                int maxLines = 1;
-                for (int c = 0; c < values.length; c++) {
-                    paint.setTypeface(Typeface.DEFAULT);
-                    paint.setTextSize(6.4f);
-                    maxLines = Math.max(maxLines,
-                            wrapPdfText(paint, values[c], widths[c] - 5f).size());
-                }
-                // One bill is always one table row; long text wraps inside its cells.
-                maxLines = Math.min(maxLines, 7);
-                float rowHeight = Math.max(23f, 8f + maxLines * 7.2f);
-                if (y[0] + rowHeight > pageHeight - bottom) {
-                    finishPage.run();
-                    startPage.run();
-                }
-
-                Canvas canvas = page[0].getCanvas();
-                float x = left;
-                for (int c = 0; c < values.length; c++) {
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor((recordIndex % 2 == 0)
-                            ? paleBlue : Color.WHITE);
-                    canvas.drawRect(x, y[0], x + widths[c], y[0] + rowHeight, paint);
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(0.45f);
-                    paint.setColor(Color.rgb(165, 185, 210));
-                    canvas.drawRect(x, y[0], x + widths[c], y[0] + rowHeight, paint);
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(Color.rgb(25, 40, 65));
-                    paint.setTypeface(Typeface.DEFAULT);
-                    paint.setTextSize(6.4f);
-
-                    ArrayList<String> lines = wrapPdfText(
-                            paint, values[c], widths[c] - 5f);
-                    float baseline = y[0] + 8f;
-                    for (String line : lines) {
-                        if (baseline > y[0] + rowHeight - 2f) break;
-                        canvas.drawText(line, x + 2.5f, baseline, paint);
-                        baseline += 7.2f;
-                    }
-                    x += widths[c];
-                }
-                y[0] += rowHeight;
-            }
-
-            if (y[0] + 118f > pageHeight - bottom) {
-                finishPage.run();
-                startPage.run();
-            }
-
-            Canvas summaryCanvas = page[0].getCanvas();
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(navyPdf);
-            paint.setTypeface(Typeface.DEFAULT_BOLD);
-            paint.setTextSize(11f);
-            summaryCanvas.drawText("MONTHLY / YEARLY TOTAL SUMMARY",
-                    left, y[0] + 13f, paint);
-// OFFLINE PDF EXPORT
 private void exportMonthlyPDF() {
     if (monthSpinner != null && monthSpinner.getSelectedItem() != null)
         selectedReportMonth = monthSpinner.getSelectedItem().toString();
@@ -2518,7 +2321,7 @@ private void exportMonthlyPDF() {
     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
     intent.addCategory(Intent.CATEGORY_OPENABLE);
     intent.setType("application/pdf");
-    intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_REPORT_"
+    intent.putExtra(Intent.EXTRA_TITLE, "BP_SERVICE_REPORT_"
             + selectedReportYear.replace(" ", "_") + "_"
             + selectedReportMonth.replace(" ", "_") + ".pdf");
     startActivityForResult(intent, REQ_REPORT_PDF);
@@ -2640,7 +2443,7 @@ private void writeMonthlyPDF(Uri uri) {
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(15f);
 
-        canvas.drawText("VIPIN SERVICE REPORT",
+        canvas.drawText("BP SERVICE",
                 left, 31f, paint);
 
         paint.setTextSize(13f);
