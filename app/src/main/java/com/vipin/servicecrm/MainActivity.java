@@ -2508,58 +2508,418 @@ private void copyReminder(JSONObject item) {
             paint.setTextSize(11f);
             summaryCanvas.drawText("MONTHLY / YEARLY TOTAL SUMMARY",
                     left, y[0] + 13f, paint);
-            paint.setTextSize(9f);
-            summaryCanvas.drawText("TOTAL RECORDS: " + selected.size(),
-                    pageWidth - right - 120f, y[0] + 13f, paint);
-            y[0] += 20f;
+// OFFLINE PDF EXPORT
+private void exportMonthlyPDF() {
+    if (monthSpinner != null && monthSpinner.getSelectedItem() != null)
+        selectedReportMonth = monthSpinner.getSelectedItem().toString();
+    if (yearSpinner != null && yearSpinner.getSelectedItem() != null)
+        selectedReportYear = yearSpinner.getSelectedItem().toString();
 
-            String[] summaryLabels = {
-                    "AMC AMOUNT", "COLLECTION AMOUNT", "TOTAL AMOUNT",
-                    "SPARE AMOUNT", "WARRANTY AMOUNT", "NET AMOUNT"
-            };
-            float summaryWidth = (pageWidth - left - right) / 3f;
-            for (int i = 0; i < 6; i++) {
-                int row = i / 3;
-                int col = i % 3;
-                float x = left + col * summaryWidth;
-                float top = y[0] + row * 31f;
-                paint.setColor(paleBlue);
-                summaryCanvas.drawRoundRect(x + 2, top,
-                        x + summaryWidth - 3, top + 27f, 4f, 4f, paint);
-                paint.setColor(navyPdf);
-                paint.setTypeface(Typeface.DEFAULT_BOLD);
-                paint.setTextSize(7.5f);
-                summaryCanvas.drawText(summaryLabels[i], x + 8, top + 10f, paint);
-                paint.setTextSize(9f);
-                summaryCanvas.drawText(money(totals[i]), x + 8, top + 21f, paint);
+    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+    intent.addCategory(Intent.CATEGORY_OPENABLE);
+    intent.setType("application/pdf");
+    intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_REPORT_"
+            + selectedReportYear.replace(" ", "_") + "_"
+            + selectedReportMonth.replace(" ", "_") + ".pdf");
+    startActivityForResult(intent, REQ_REPORT_PDF);
+}
+
+private ArrayList<String> wrapPdfText(Paint paint, String value, float maxWidth) {
+    ArrayList<String> lines = new ArrayList<>();
+    String textValue = value == null ? "" : value.replace('\n', ' ').trim();
+    if (textValue.isEmpty()) {
+        lines.add("");
+        return lines;
+    }
+
+    StringBuilder line = new StringBuilder();
+    String[] words = textValue.split("\\s+");
+
+    for (String word : words) {
+        if (paint.measureText(word) > maxWidth) {
+            if (line.length() > 0) {
+                lines.add(line.toString());
+                line.setLength(0);
             }
-            y[0] += 64f;
 
-            paint.setColor(Color.rgb(255, 235, 145));
-            summaryCanvas.drawRoundRect(left, y[0],
-                    pageWidth - right, y[0] + 28f, 5f, 5f, paint);
-            paint.setColor(navyPdf);
-            paint.setTypeface(Typeface.DEFAULT_BOLD);
-            paint.setTextSize(11f);
-            summaryCanvas.drawText("NET TOTAL AMOUNT: "
-                    + money(totals[5] + totals[4]), left + 12f, y[0] + 19f, paint);
+            StringBuilder part = new StringBuilder();
+            for (int i = 0; i < word.length(); i++) {
+                char ch = word.charAt(i);
+                if (part.length() > 0 &&
+                        paint.measureText(part.toString() + ch) > maxWidth) {
+                    lines.add(part.toString());
+                    part.setLength(0);
+                }
+                part.append(ch);
+            }
+            if (part.length() > 0) line.append(part);
+        } else {
+            String candidate = line.length() == 0
+                    ? word : line + " " + word;
 
-            finishPage.run();
-            output = getContentResolver().openOutputStream(uri);
-            if (output == null) throw new IOException("PDF FILE OPEN ERROR");
-            document.writeTo(output);
-            output.flush();
-            toast("LANDSCAPE PDF SAVED SUCCESSFULLY");
-        } catch (Exception e) {
-            Toast.makeText(this, "PDF ERROR: " + e.getMessage(),
-                    Toast.LENGTH_LONG).show();
-        } finally {
-            try {
-                if (output != null) output.close();
-            } catch (Exception ignored) { }
-            document.close();
+            if (line.length() > 0 &&
+                    paint.measureText(candidate) > maxWidth) {
+                lines.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            } else {
+                if (line.length() > 0) line.append(' ');
+                line.append(word);
+            }
         }
     }
+
+    if (line.length() > 0) lines.add(line.toString());
+    if (lines.isEmpty()) lines.add("");
+    return lines;
+}
+
+private void writeMonthlyPDF(Uri uri) {
+    PdfDocument document = new PdfDocument();
+    OutputStream output = null;
+
+    final int pageWidth = 1191;
+    final int pageHeight = 842;
+    final float left = 18f;
+    final float right = 18f;
+    final float bottom = 28f;
+
+    final float[] widths = {
+            42f, 72f, 82f, 88f, 82f, 78f, 82f,
+            82f, 76f, 70f, 86f, 82f, 78f, 125f
+    };
+
+    final String[] headers = {
+            "S.No.", "DATE", "AMC BILL NUMBER",
+            "COLLECTION BILL NUMBER", "PRODUCT NAME",
+            "AMC AMOUNT", "COLLECTION AMOUNT",
+            "TOTAL AMOUNT", "SPARE AMOUNT",
+            "SPARE PARTS", "WARRANTY AMOUNT",
+            "NET AMOUNT", "PAYMENT MODE", "REMARKS"
+    };
+
+    final int navyPdf = Color.rgb(8, 35, 78);
+    final int paleBlue = Color.rgb(220, 239, 255);
+
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final PdfDocument.Page[] page = {null};
+    final int[] pageNo = {0};
+    final float[] y = {0f};
+
+    Runnable finishPage = () -> {
+        if (page[0] == null) return;
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(8f);
+        paint.setColor(navyPdf);
+
+        page[0].getCanvas().drawText(
+                "PAGE : " + pageNo[0],
+                pageWidth - right - 55f,
+                pageHeight - 10f,
+                paint
+        );
+
+        document.finishPage(page[0]);
+        page[0] = null;
+    };
+
+    Runnable startPage = () -> {
+        PdfDocument.PageInfo info =
+                new PdfDocument.PageInfo.Builder(
+                        pageWidth, pageHeight, ++pageNo[0]
+                ).create();
+
+        page[0] = document.startPage(info);
+        Canvas canvas = page[0].getCanvas();
+        canvas.drawColor(Color.WHITE);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(navyPdf);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(15f);
+
+        canvas.drawText("VIPIN SERVICE REPORT",
+                left, 31f, paint);
+
+        paint.setTextSize(13f);
+        String period = "MONTH : " + selectedReportMonth
+                + " - " + selectedReportYear;
+
+        canvas.drawText(period, 270f, 31f, paint);
+
+        paint.setTextSize(12f);
+        canvas.drawText("PAGE : " + pageNo[0],
+                pageWidth - right - 90f, 31f, paint);
+
+        paint.setStrokeWidth(1.2f);
+        paint.setColor(Color.BLACK);
+        canvas.drawLine(left, 43f,
+                pageWidth - right, 43f, paint);
+
+        float headerY = 58f;
+        float headerHeight = 43f;
+        float x = left;
+
+        for (int c = 0; c < headers.length; c++) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(paleBlue);
+            canvas.drawRect(x, headerY,
+                    x + widths[c], headerY + headerHeight, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(0.9f);
+            paint.setColor(Color.BLACK);
+            canvas.drawRect(x, headerY,
+                    x + widths[c], headerY + headerHeight, paint);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.BLACK);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(7.3f);
+
+            ArrayList<String> lines =
+                    wrapPdfText(paint, headers[c], widths[c] - 7f);
+
+            float lineHeight = 8f;
+            float base = headerY
+                    + (headerHeight - lines.size() * lineHeight) / 2f + 7f;
+
+            for (String line : lines) {
+                canvas.drawText(line, x + 3f, base, paint);
+                base += lineHeight;
+            }
+
+            x += widths[c];
+        }
+
+        y[0] = headerY + headerHeight;
+    };
+
+    try {
+        String monthArg = "ALL MONTHS".equals(selectedReportMonth)
+                ? "ALL" : selectedReportMonth;
+
+        String yearArg = "ALL YEARS".equals(selectedReportYear)
+                ? "ALL" : selectedReportYear;
+
+        double[] totals = calculateTotals(monthArg, yearArg);
+
+        ArrayList<JSONObject> selected = new ArrayList<>();
+
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject r = records.optJSONObject(i);
+
+            if (r != null && matchesDate(
+                    r.optString("DATE"),
+                    selectedReportMonth,
+                    selectedReportYear)) {
+                selected.add(r);
+            }
+        }
+
+        startPage.run();
+
+        for (int recordIndex = 0;
+             recordIndex < selected.size(); recordIndex++) {
+
+            JSONObject r = selected.get(recordIndex);
+
+            String[] values = {
+                    String.valueOf(recordIndex + 1),
+                    displayDate(r.optString("DATE")),
+                    r.optString("AMC BILL NUMBER", ""),
+                    r.optString("COLLECTION BILL NUMBER", ""),
+                    r.optString("PRODUCT NAME", ""),
+                    money(number(readMoneyField(r, "AMC"))),
+                    money(number(readMoneyField(r, "COLLECTION"))),
+                    money(number(readMoneyField(r, "TOTAL AMOUNT"))),
+                    money(number(readMoneyField(r, "SPARE AMOUNT"))),
+                    r.optString("SPARE PARTS", ""),
+                    money(number(readMoneyField(r, "WARRANTY AMOUNT"))),
+                    money(number(readMoneyField(r, "NET AMOUNT"))),
+                    r.optString("PAYMENT MODE", ""),
+                    r.optString("REMARKS", "")
+            };
+
+            int maxLines = 1;
+
+            for (int c = 0; c < values.length; c++) {
+                paint.setTypeface(Typeface.DEFAULT);
+                paint.setTextSize(7.5f);
+
+                maxLines = Math.max(maxLines,
+                        wrapPdfText(paint, values[c],
+                                widths[c] - 7f).size());
+            }
+
+            float rowHeight = Math.max(31f, 10f + maxLines * 9f);
+
+            if (y[0] + rowHeight > pageHeight - bottom - 12f) {
+                finishPage.run();
+                startPage.run();
+            }
+
+            Canvas canvas = page[0].getCanvas();
+            float x = left;
+
+            for (int c = 0; c < values.length; c++) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(recordIndex % 2 == 0
+                        ? Color.WHITE : paleBlue);
+
+                canvas.drawRect(x, y[0],
+                        x + widths[c], y[0] + rowHeight, paint);
+
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(0.9f);
+                paint.setColor(Color.BLACK);
+
+                canvas.drawRect(x, y[0],
+                        x + widths[c], y[0] + rowHeight, paint);
+
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.BLACK);
+                paint.setTypeface(Typeface.DEFAULT);
+                paint.setTextSize(7.5f);
+
+                ArrayList<String> lines =
+                        wrapPdfText(paint, values[c], widths[c] - 7f);
+
+                float lineHeight = 9f;
+                float base = y[0]
+                        + (rowHeight - lines.size() * lineHeight) / 2f + 7f;
+
+                for (String line : lines) {
+                    canvas.drawText(line, x + 3f, base, paint);
+                    base += lineHeight;
+                }
+
+                x += widths[c];
+            }
+
+            y[0] += rowHeight;
+        }
+
+        if (y[0] + 105f > pageHeight - bottom) {
+            finishPage.run();
+            startPage.run();
+        }
+
+        String[] totalValues = {
+                "TOTAL", "", "", "", "",
+                money(totals[0]),
+                money(totals[1]),
+                money(totals[2]),
+                money(totals[3]),
+                "",
+                money(totals[4]),
+                money(totals[5]),
+                "", ""
+        };
+
+        Canvas canvas = page[0].getCanvas();
+        float totalHeight = 34f;
+        float x = left;
+
+        for (int c = 0; c < totalValues.length; c++) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(paleBlue);
+
+            canvas.drawRect(x, y[0],
+                    x + widths[c], y[0] + totalHeight, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1f);
+            paint.setColor(Color.BLACK);
+
+            canvas.drawRect(x, y[0],
+                    x + widths[c], y[0] + totalHeight, paint);
+
+            if (!totalValues[c].isEmpty()) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.BLACK);
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextSize(c == 0 ? 9f : 7.5f);
+
+                canvas.drawText(totalValues[c],
+                        x + 3f, y[0] + 21f, paint);
+            }
+
+            x += widths[c];
+        }
+
+        y[0] += totalHeight + 48f;
+
+        // TOTAL RECORDS BOX
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(paleBlue);
+
+        canvas.drawRect(left + 8f, y[0],
+                left + 250f, y[0] + 38f, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.1f);
+        paint.setColor(Color.BLACK);
+
+        canvas.drawRect(left + 8f, y[0],
+                left + 250f, y[0] + 38f, paint);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(11f);
+        paint.setColor(Color.BLACK);
+
+        canvas.drawText("TOTAL RECORDS : " + selected.size(),
+                left + 20f, y[0] + 24f, paint);
+
+        // TOTAL NET AMOUNT BOX
+        float boxLeft = pageWidth - right - 395f;
+
+        paint.setColor(paleBlue);
+        canvas.drawRect(boxLeft, y[0],
+                pageWidth - right - 8f, y[0] + 38f, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.1f);
+        paint.setColor(Color.BLACK);
+
+        canvas.drawRect(boxLeft, y[0],
+                pageWidth - right - 8f, y[0] + 38f, paint);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(11f);
+        paint.setColor(Color.BLACK);
+
+        canvas.drawText("TOTAL NET AMOUNT :  " + money(totals[5]),
+                boxLeft + 14f, y[0] + 24f, paint);
+
+        finishPage.run();
+
+        output = getContentResolver().openOutputStream(uri, "wt");
+
+        if (output == null)
+            throw new IOException("PDF FILE OPEN ERROR");
+
+        document.writeTo(output);
+        output.flush();
+
+        toast("PDF REPORT SAVED SUCCESSFULLY");
+
+    } catch (Exception e) {
+        Toast.makeText(this, "PDF ERROR: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+
+    } finally {
+        try {
+            if (output != null) output.close();
+        } catch (Exception ignored) { }
+
+        document.close();
+    }
+                }
 
     // CSV EXPORT
     private void exportCSV() {
