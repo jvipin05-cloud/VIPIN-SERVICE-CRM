@@ -7,6 +7,7 @@ import android.app.TimePickerDialog;
 import android.app.PendingIntent;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -23,6 +24,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfDocument;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -101,6 +103,7 @@ public class MainActivity extends Activity {
     private int editing = -1, photoSlot = 0;
     private String[] photoUris = new String[3];
     private String pdfUri = "";
+    private Uri cameraOutputUri = null;
     private String currentPage = "LOGIN";
     private boolean entryFromRecords = false;
     private String entryMode = "ALL";
@@ -749,11 +752,7 @@ public class MainActivity extends Activity {
                 if (a == null) continue;
                 String oldMobile = a.optString("MOBILE").trim();
                 String oldName = a.optString("NAME").trim().toUpperCase(Locale.ROOT);
-                // Prefer mobile as the customer identity; use name only if one side has no mobile.
-                boolean sameMobile = !mobile.isEmpty() && mobile.equals(oldMobile);
-                boolean nameFallback = (mobile.isEmpty() || oldMobile.isEmpty())
-                        && name.equals(oldName);
-                if (sameMobile || nameFallback) {
+                if ((!mobile.isEmpty() && mobile.equals(oldMobile)) || name.equals(oldName)) {
                     exists = true;
                     break;
                 }
@@ -969,7 +968,6 @@ public class MainActivity extends Activity {
     private void showLedgerTransactionForm(String customerId) {
         showLedgerTransactionForm(customerId, "");
     }
-
     private void showLedgerTransactionForm(String customerId, String transactionId) {
         JSONObject editingTransaction = null;
         if (transactionId != null && !transactionId.isEmpty()) {
@@ -1087,7 +1085,7 @@ public class MainActivity extends Activity {
 
     private void exportLedgerPdf() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/pdf");
-        i.putExtra(Intent.EXTRA_TITLE, "CUSTOMER_LEDGER_UP_TO_CURRENT_DATE.pdf"); startActivityForResult(i, REQ_LEDGER_PDF);
+        i.putExtra(Intent.EXTRA_TITLE, "VIPIN_CUSTOMER_LEDGER.pdf"); startActivityForResult(i, REQ_LEDGER_PDF);
     }
 
     private void writeLedgerPdf(Uri uri) {
@@ -1171,7 +1169,7 @@ public class MainActivity extends Activity {
                     paint.setColor(navy);
                     paint.setTypeface(Typeface.DEFAULT_BOLD);
                     paint.setTextSize(12f);
-                    canvas.drawText("Ledger up to current date", left, y, paint);
+                    canvas.drawText("ACCOUNT STATEMENT", left, y, paint);
                     y += 18f;
                     float x = left;
                     for (int c = 0; c < headers.length; c++) {
@@ -1761,7 +1759,16 @@ private void copyReminder(JSONObject item) {
             }
         }
         if (editing >= 0) fillEditRecord();
-        addButton(root, "📷  ATTACH PHOTO (UP TO 3)", Color.rgb(65, 95, 145), this::choosePhoto);
+        if ("AMC".equals(entryMode)) {
+            addButton(root, "📷  AMC CAMERA PHOTO", Color.rgb(0, 105, 175), this::chooseCameraPhoto);
+            addButton(root, "🖼  AMC GALLERY PHOTO", Color.rgb(65, 95, 145), this::choosePhoto);
+        } else if ("COLLECTION".equals(entryMode)) {
+            addButton(root, "📷  COLLECTION CAMERA PHOTO", Color.rgb(0, 125, 105), this::chooseCameraPhoto);
+            addButton(root, "🖼  COLLECTION GALLERY PHOTO", Color.rgb(65, 95, 145), this::choosePhoto);
+        } else {
+            addButton(root, "📷  CAMERA PHOTO", Color.rgb(0, 105, 175), this::chooseCameraPhoto);
+            addButton(root, "🖼  GALLERY PHOTO (UP TO 3)", Color.rgb(65, 95, 145), this::choosePhoto);
+        }
         addButton(root, "📄  ATTACH PDF", Color.rgb(100, 70, 165), this::choosePDF);
         statusText = text(attachmentStatus(), 12, Color.GRAY, true);
         statusText.setPadding(0, dp(5), 0, dp(5)); root.addView(statusText);
@@ -1879,6 +1886,61 @@ private void copyReminder(JSONObject item) {
     }
 
     // PHOTO / PDF ATTACHMENTS
+    // Uses MediaStore EXTRA_OUTPUT, so a full-size camera image is saved without
+    // requiring a FileProvider or broad storage permission.
+    private void chooseCameraPhoto() {
+        int slot = -1;
+        for (int i = 0; i < 3; i++) {
+            if (photoUris[i] == null || photoUris[i].isEmpty()) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            new AlertDialog.Builder(this).setTitle("SELECT PHOTO SLOT")
+                    .setItems(new String[]{"PHOTO 1", "PHOTO 2", "PHOTO 3"},
+                            (d, which) -> launchCamera(which)).show();
+        } else {
+            launchCamera(slot);
+        }
+    }
+
+    private void launchCamera(int slot) {
+        photoSlot = slot;
+        cameraOutputUri = null;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME,
+                    "VIPIN_CRM_" + System.currentTimeMillis() + ".jpg");
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            cameraOutputUri = getContentResolver().insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (cameraOutputUri == null) {
+                toast("CAMERA PHOTO FILE CREATE नहीं हो सकी");
+                return;
+            }
+
+            Intent camera = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            camera.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, cameraOutputUri);
+            camera.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if (camera.resolveActivity(getPackageManager()) == null) {
+                getContentResolver().delete(cameraOutputUri, null, null);
+                cameraOutputUri = null;
+                toast("इस फोन में Camera App उपलब्ध नहीं है");
+                return;
+            }
+            startActivityForResult(camera, REQ_CAMERA_PHOTO);
+        } catch (Exception e) {
+            if (cameraOutputUri != null) {
+                try { getContentResolver().delete(cameraOutputUri, null, null); }
+                catch (Exception ignored) { }
+            }
+            cameraOutputUri = null;
+            toast("CAMERA ERROR: " + e.getMessage());
+        }
+    }
+
     private void choosePhoto() {
         int slot = -1;
         for (int i = 0; i < 3; i++) {
@@ -1920,6 +1982,18 @@ private void copyReminder(JSONObject item) {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CAMERA_PHOTO) {
+            if (resultCode == RESULT_OK && cameraOutputUri != null) {
+                photoUris[photoSlot] = cameraOutputUri.toString();
+                if (statusText != null) statusText.setText(attachmentStatus());
+                toast("CAMERA PHOTO ATTACHED");
+            } else if (cameraOutputUri != null) {
+                try { getContentResolver().delete(cameraOutputUri, null, null); }
+                catch (Exception ignored) { }
+            }
+            cameraOutputUri = null;
+            return;
+        }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (requestCode == REQ_EXPORT) {
@@ -2321,7 +2395,7 @@ private void exportMonthlyPDF() {
     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
     intent.addCategory(Intent.CATEGORY_OPENABLE);
     intent.setType("application/pdf");
-    intent.putExtra(Intent.EXTRA_TITLE, "BP_SERVICE_REPORT_"
+    intent.putExtra(Intent.EXTRA_TITLE, "VIPIN_SERVICE_REPORT_"
             + selectedReportYear.replace(" ", "_") + "_"
             + selectedReportMonth.replace(" ", "_") + ".pdf");
     startActivityForResult(intent, REQ_REPORT_PDF);
@@ -2443,7 +2517,7 @@ private void writeMonthlyPDF(Uri uri) {
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(15f);
 
-        canvas.drawText("BP SERVICE",
+        canvas.drawText("VIPIN SERVICE REPORT",
                 left, 31f, paint);
 
         paint.setTextSize(13f);
