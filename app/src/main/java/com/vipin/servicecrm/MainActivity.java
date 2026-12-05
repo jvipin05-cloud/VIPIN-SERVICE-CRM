@@ -638,7 +638,7 @@ public class MainActivity extends Activity {
                 tile.setBackground(shape(Color.rgb(239, 247, 255), 12, Color.rgb(120, 175, 225)));
                 TextView cap = text(metricIcons[i] + "  " + metricLabels[i], 11, navy, true);
                 cap.setGravity(Gravity.CENTER);
-                TextView val = text(money(totals[i]), 13, navy, true);
+                TextView val = text(money(i == 4 ? totals[5] : i == 5 ? totals[4] : totals[i]), 13, navy, true);
                 val.setGravity(Gravity.CENTER);
                 tile.addView(cap); tile.addView(val);
                 LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, dp(54), 1);
@@ -647,7 +647,7 @@ public class MainActivity extends Activity {
             }
             reportContent.addView(line);
         }
-        TextView net = text("NET TOTAL AMOUNT     " + money(totals[5]), 13, navy, true);
+        TextView net = text("NET TOTAL AMOUNT     " + money(totals[4] + totals[5]), 13, navy, true);
         net.setGravity(Gravity.CENTER);
         net.setPadding(dp(6), dp(5), dp(6), dp(5));
         net.setBackground(shape(Color.rgb(255, 238, 170), 10, Color.rgb(235, 190, 55)));
@@ -2246,7 +2246,7 @@ private void copyReminder(JSONObject item) {
             p.topMargin = dp(3);
             parent.addView(t, p);
         }
-        TextView netTotal = text("NET TOTAL AMOUNT : " + money(totals[5]), 15, navy, true);
+        TextView netTotal = text("NET TOTAL AMOUNT : " + money(totals[4] + totals[5]), 15, navy, true);
         netTotal.setPadding(dp(10), dp(9), dp(10), dp(9));
         netTotal.setBackground(shape(Color.rgb(255, 238, 170), 8, Color.rgb(235, 190, 55)));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
@@ -2769,8 +2769,7 @@ private void writeMonthlyPDF(Uri uri) {
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(11f);
         paint.setColor(Color.BLACK);
-
-        canvas.drawText("TOTAL NET AMOUNT :  " + money(totals[5]),
+canvas.drawText("TOTAL NET AMOUNT :  " + money(totals[4] + totals[5]),
                 boxLeft + 14f, y[0] + 24f, paint);
 
         finishPage.run();
