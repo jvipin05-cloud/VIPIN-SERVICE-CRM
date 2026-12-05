@@ -22,84 +22,56 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-
         if (intent == null) return;
 
         long reminderId = intent.getLongExtra("reminder_id", -1L);
+        String type = safe(intent.getStringExtra("type"), "CUSTOMER REMINDER");
+        String customer = safe(intent.getStringExtra("customer"), "CUSTOMER");
+        String mobile = safe(intent.getStringExtra("mobile"), "");
+        String details = safe(intent.getStringExtra("details"), "");
 
-        String type = intent.getStringExtra("type");
-        String customer = intent.getStringExtra("customer");
-        String mobile = intent.getStringExtra("mobile");
-        String details = intent.getStringExtra("details");
+        // Ignore deleted, completed, or already-notified saved reminders.
+        if (reminderId >= 0 && isReminderAlreadyHandled(context, reminderId)) return;
 
-        if (type == null) type = "CUSTOMER REMINDER";
-        if (customer == null) customer = "CUSTOMER";
-        if (mobile == null) mobile = "";
-        if (details == null) details = "";
-
-        // Already completed or fired reminders must not notify again.
-        if (reminderId >= 0 &&
-                isReminderAlreadyHandled(context, reminderId)) {
+        // Do not mark FIRED when permission is missing. The saved reminder stays
+        // pending and MainActivity can retry delivery after permission is granted.
+        if (Build.VERSION.SDK_INT >= 33
+                && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
             return;
         }
 
-        // Android 13+ notification permission.
-        if (Build.VERSION.SDK_INT >= 33 &&
-                context.checkSelfPermission(
-                        android.Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-
-        NotificationManager manager =
-                (NotificationManager) context.getSystemService(
-                        Context.NOTIFICATION_SERVICE);
-
+        NotificationManager manager = (NotificationManager)
+                context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !manager.areNotificationsEnabled()) {
+            return;
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "VIPIN SERVICE CRM REMINDERS",
                     NotificationManager.IMPORTANCE_HIGH);
-
-            channel.setDescription(
-                    "AMC, PAYMENT AND SERVICE REMINDERS");
-
+            channel.setDescription("AMC, PAYMENT AND SERVICE REMINDERS");
             manager.createNotificationChannel(channel);
         }
 
         Intent openApp = new Intent(context, MainActivity.class);
-        openApp.setFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK |
-                Intent.FLAG_ACTIVITY_CLEAR_TOP);
-
-        if (reminderId >= 0) {
-            openApp.putExtra("reminder_id", reminderId);
-        }
+        openApp.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (reminderId >= 0) openApp.putExtra("reminder_id", reminderId);
 
         int requestCode = reminderId >= 0
                 ? (int) (reminderId & 0x7fffffff) : 8102;
-
         PendingIntent contentIntent = PendingIntent.getActivity(
-                context,
-                requestCode,
-                openApp,
-                PendingIntent.FLAG_UPDATE_CURRENT |
-                        PendingIntent.FLAG_IMMUTABLE);
+                context, requestCode, openApp,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         String message = customer;
-
-        if (!mobile.isEmpty()) {
-            message += " | " + mobile;
-        }
-
-        if (!details.isEmpty()) {
-            message += "\n" + details;
-        }
+        if (!mobile.isEmpty()) message += " | " + mobile;
+        if (!details.isEmpty()) message += "\n" + details;
 
         Notification.Builder builder;
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             builder = new Notification.Builder(context, CHANNEL_ID);
         } else {
@@ -122,68 +94,46 @@ public class ReminderReceiver extends BroadcastReceiver {
 
         try {
             manager.notify(notificationId, notification);
-
-            // Save FIRED only after notification is posted.
-            if (reminderId >= 0) {
-                markReminderFired(context, reminderId);
-            }
-
+            // Persist FIRED only after NotificationManager accepts the notification.
+            // The reminder object is never deleted here; only user action can delete it.
+            if (reminderId >= 0) markReminderFired(context, reminderId);
         } catch (SecurityException e) {
             e.printStackTrace();
         }
     }
 
-    private boolean isReminderAlreadyHandled(
-            Context context, long reminderId) {
+    private static String safe(String value, String fallback) {
+        return value == null ? fallback : value;
+    }
 
-        SharedPreferences prefs = context.getSharedPreferences(
-                PREF, Context.MODE_PRIVATE);
-
+    private boolean isReminderAlreadyHandled(Context context, long reminderId) {
+        SharedPreferences prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         try {
-            JSONArray items = new JSONArray(
-                    prefs.getString(REMINDERS, "[]"));
-
+            JSONArray items = new JSONArray(prefs.getString(REMINDERS, "[]"));
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
-
-                if (item != null &&
-                        item.optLong("ID", -2L) == reminderId) {
-
-                    return item.optBoolean("FIRED", false) ||
-                            item.optBoolean("DONE", false);
+                if (item != null && item.optLong("ID", -2L) == reminderId) {
+                    return item.optBoolean("DONE", false)
+                            || item.optBoolean("FIRED", false);
                 }
             }
         } catch (Exception e) {
             e.printStackTrace();
         }
-
-        // If the saved reminder cannot be found, do not show a stale alarm.
+        // A missing/corrupt saved reminder must not create a stale notification.
         return true;
     }
 
-    private void markReminderFired(
-            Context context, long reminderId) {
-
-        SharedPreferences prefs = context.getSharedPreferences(
-                PREF, Context.MODE_PRIVATE);
-
+    private void markReminderFired(Context context, long reminderId) {
+        SharedPreferences prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         try {
-            JSONArray items = new JSONArray(
-                    prefs.getString(REMINDERS, "[]"));
-
+            JSONArray items = new JSONArray(prefs.getString(REMINDERS, "[]"));
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
-
-                if (item != null &&
-                        item.optLong("ID", -2L) == reminderId) {
-
+                if (item != null && item.optLong("ID", -2L) == reminderId) {
+                    if (item.optBoolean("DONE", false)) return;
                     item.put("FIRED", true);
-
-                    // commit() saves immediately before receiver exits.
-                    prefs.edit()
-                            .putString(REMINDERS, items.toString())
-                            .commit();
-
+                    prefs.edit().putString(REMINDERS, items.toString()).commit();
                     return;
                 }
             }
